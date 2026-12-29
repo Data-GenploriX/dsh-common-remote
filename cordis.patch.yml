@@ -1,0 +1,6 @@
+# dsh-common-remote bundle layer: mount the host plugin. The profile's own
+# cordis.patch.yml stays the user's patch layer; this file ships with the
+# package and is applied as one bundle layer.
+- insert:
+    - id: dsh-common-remote
+      name: 'dsh-common-remote'

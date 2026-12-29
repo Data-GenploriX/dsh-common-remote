@@ -1,0 +1,33 @@
+{
+  "_help": "Copy this file to $DSH_HOME/remote/config.json only when you want to change defaults. publicHost is the Cloudflare tunnel hostname. pushAllowedHosts accepts exact hostnames and leading '*.' wildcards. contextText is injected once into the first step of a PWA-triggered turn. agents lists the agents shown on the phone: one fixed conversation per agent; replace sessionId with your own DSH session id / OpenClaw session key (DSH ids look like session-<uuid>, OpenClaw keys look like agent:main:webchat:direct:<name>). phoneApprovalGraceMs is how long the desktop answerer waits for the phone to answer first (0 disables the head start).",
+  "publicHost": "chat.example.com",
+  "notifyMode": "summary",
+  "notifyAssistant": true,
+  "notifyApproval": true,
+  "notifySchedule": true,
+  "pushAllowedHosts": [
+    "fcm.googleapis.com",
+    "web.push.apple.com",
+    "*.push.apple.com",
+    "*.notify.windows.com",
+    "updates.push.services.mozilla.com",
+    "*.push.services.mozilla.com"
+  ],
+  "contextInjection": true,
+  "contextText": "本条来自 iPhone PWA：回复保持简短、先结论、不铺长表格或大段代码；需要细节时先问是否展开。",
+  "agents": [
+    {
+      "id": "dsh",
+      "name": "DSH",
+      "backend": "dsh",
+      "sessionId": "session-00000000-0000-4000-8000-000000000000"
+    },
+    {
+      "id": "openclaw",
+      "name": "小龙虾",
+      "backend": "openclaw",
+      "sessionId": "agent:main:webchat:direct:dsh-common-remote"
+    }
+  ],
+  "phoneApprovalGraceMs": 4000
+}

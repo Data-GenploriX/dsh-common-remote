@@ -1,0 +1,74 @@
+{
+  "name": "dsh-common-remote",
+  "version": "0.6.0",
+  "description": "Mobile PWA bridge for DeepSeek Harness: per-agent conversations (DSH + OpenClaw), QR pairing, Web Push, approvals, attachments, Cloudflare tunnel",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Data-GenploriX/dsh-common-remote.git"
+  },
+  "homepage": "https://github.com/Data-GenploriX/dsh-common-remote#readme",
+  "bugs": {
+    "url": "https://github.com/Data-GenploriX/dsh-common-remote/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "pwa",
+    "web-push",
+    "openclaw",
+    "cloudflare-tunnel"
+  ],
+  "type": "module",
+  "files": [
+    "lib/",
+    "public/",
+    "scripts/",
+    "examples/",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE",
+    "package.json"
+  ],
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.1-0 <0.4.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.1-0 <0.4.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "busboy": "^1.6.0",
+    "web-push": "^3.6.7",
+    "ws": "^8.18.0"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "license": "MIT"
+}

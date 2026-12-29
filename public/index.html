@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="DSH">
+  <meta name="format-detection" content="telephone=no">
+  <title>DSH 手机连接</title>
+  <link rel="manifest" id="manifest-link" href="/manifest.webmanifest">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7f8">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1115">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">D</span>
+        <div>
+          <h1>DSH 手机连接</h1>
+          <p class="brand-sub">DeepSeek Harness · 手机端<span id="shell-version" class="shell-version">v</span></p>
+        </div>
+      </div>
+      <span id="connection-dot" class="dot" aria-label="连接状态"></span>
+    </header>
+
+    <section id="pair-view" class="view" aria-labelledby="pair-title">
+      <div class="hero">
+        <p class="eyebrow">首次连接</p>
+        <h2 id="pair-title">输入电脑上的配对码</h2>
+        <p class="muted">在 DSH 设置 → 手机连接里查看 6 位配对码。配对码 10 分钟内有效，且只能使用一次。</p>
+      </div>
+
+      <form id="pair-form" class="card form" autocomplete="off" novalidate>
+        <label for="pair-code">配对码</label>
+        <input id="pair-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        <p class="hint">6 位数字。配对成功后电脑会自动换一个新的码。</p>
+
+        <label for="device-name">设备名称（可选）</label>
+        <input id="device-name" name="name" type="text" maxlength="32" placeholder="例如：我的 iPhone" autocomplete="off">
+        <p class="hint">只用于在设置页区分设备，可以留空。</p>
+
+        <button id="pair-button" class="button primary" type="submit">连接</button>
+        <p id="pair-notice" class="hint" role="status" hidden></p>
+        <p id="pair-error" class="error" role="alert" hidden></p>
+      </form>
+
+      <p id="install-hint" class="install-hint" hidden>在 Safari 里点「分享」→「添加到主屏幕」，以后就能像 App 一样打开。</p>
+    </section>
+
+    <section id="threads-view" class="view hidden" aria-labelledby="threads-title">
+      <div id="pull-indicator" class="pull-indicator" hidden><span id="pull-text">下拉刷新</span></div>
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">智能体</p>
+          <h2 id="threads-title">选择智能体</h2>
+          <p id="threads-count" class="muted">正在读取…</p>
+        </div>
+        <div class="head-actions">
+          <button id="hard-refresh-button" class="button ghost compact" type="button" aria-label="清理缓存并更新页面">更新</button>
+          <button id="notify-button" class="button ghost compact" type="button" aria-label="通知设置">通知</button>
+        </div>
+      </div>
+
+      <div id="notify-panel" class="notify-panel" hidden>
+        <div class="notify-head">
+          <strong>通知</strong>
+          <button id="notify-close" class="button ghost" type="button" aria-label="关闭通知设置">关闭</button>
+        </div>
+        <p id="notify-status" class="hint">正在检查…</p>
+        <div class="notify-actions">
+          <button id="notify-enable" class="button primary" type="button">开启通知</button>
+          <button id="notify-resubscribe" class="button ghost" type="button">重新订阅</button>
+          <button id="notify-test" class="button ghost" type="button">测试推送</button>
+        </div>
+        <p class="hint">必须由你点按按钮订阅。iPhone 需先从 Safari「分享 → 添加到主屏幕」，再在主屏幕 App 内开启；桌面 Chrome 可直接开启。</p>
+      </div>
+
+      <div id="offline-banner" class="banner" hidden>连接已断开，正在重连…</div>
+      <ul id="thread-list" class="thread-list" aria-live="polite"></ul>
+      <p id="threads-empty" class="empty" hidden>还没有接入的智能体。在电脑上把智能体加入配置后，再回来刷新。</p>
+
+      <p class="footnote">每个智能体一个固定对话。支持文本、流式、停止、审批、附件、Web Push 和未读角标。</p>
+    </section>
+
+    <section id="thread-view" class="view hidden" aria-labelledby="thread-title">
+      <div class="thread-head">
+        <button id="back-button" class="button ghost" type="button">← 会话</button>
+        <div class="thread-head-main">
+          <h2 id="thread-title">会话</h2>
+          <p id="thread-subtitle" class="muted"></p>
+        </div>
+        <span id="thread-reply" class="replying-pill" hidden>正在回复…</span>
+      </div>
+
+      <div id="message-list" class="messages" aria-live="polite"></div>
+      <button id="scroll-bottom" class="scroll-bottom" type="button" aria-label="回到底部" hidden>↓</button>
+      <p id="thread-empty" class="empty" hidden>还没有消息，发一句试试。</p>
+      <div id="thread-loading" class="banner" hidden>正在同步历史…</div>
+
+      <div id="pending-attachment" class="pending-attachment" hidden></div>
+
+      <form id="composer" class="composer" autocomplete="off">
+        <input id="file-input" type="file" class="file-input" aria-label="选择图片或文件" multiple>
+        <button id="attach-button" class="button ghost attach-button icon-button" type="button" aria-label="添加图片或文件" title="添加图片或文件">＋</button>
+        <textarea id="message-input" rows="1" maxlength="20000" placeholder="输入消息…" enterkeyhint="send"></textarea>
+        <div class="composer-actions">
+          <button id="stop-button" class="button danger" type="button" hidden>停止</button>
+          <button id="send-button" class="button primary" type="submit">发送</button>
+        </div>
+      </form>
+      <p class="footnote">Enter 发送，Shift+Enter 换行；附件单文件 ≤20MB。发送失败会自动重试 3 次。</p>
+    </section>
+  </main>
+
+  <div id="image-overlay" class="image-overlay" hidden>
+    <img id="image-overlay-img" alt="附件预览">
+    <button id="image-overlay-close" class="overlay-close" type="button">关闭</button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
+
+

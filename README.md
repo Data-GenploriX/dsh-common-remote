@@ -1,0 +1,253 @@
+# dsh-common-remote
+
+给 **DeepSeek Harness（DSH）** 用的手机端 PWA 桥：在 iPhone / 手机上以「像聊天 App 一样」和智能体对话。
+
+- 每个智能体一个固定对话：列表里是 **DSH**、**小龙虾（OpenClaw）** 这样的智能体卡片，而不是 DSH 的全部会话
+- 通过 Cloudflare 命名隧道暴露到你自己的 HTTPS 域名，可添加到主屏幕、锁屏接收 Web Push
+- 插件只监听 `127.0.0.1:3210`，不会绑定 `0.0.0.0`
+
+当前版本 **0.6.0**（P1–P6 完成；P7 群聊暂缓，P8 聊天记录待规划）。
+
+## 功能
+
+- **配对与设备**：设置页「手机连接」展示离线二维码与 6 位配对码（10 分钟、一次性）；设备令牌 32 字节随机，只存 SHA-256，cookie 为 `HttpOnly; Secure; SameSite=Lax`；可随时吊销设备
+- **智能体对话**：`agents` 配置决定手机列表；每项固定映射到一条会话。默认示例为 DSH 的一条会话和 OpenClaw 的一条专用会话
+- **消息**：文本、流式回复、停止生成、离线 outbox（失败自动重试 3 次）、未读数
+- **审批**：手机与桌面共用 DSH 的 `approval/asked` / `approval/decided`；任一端决定后另一端的卡片会同步（详见下文「审批」）
+- **附件**：手机 ↔ DSH 支持图片/文件（单文件 ≤ 20 MB，总量 ≤ 200 MB / 200 个）；**小龙虾目前只支持纯文本**
+- **Web Push**：VAPID 自动生成、推送端点白名单、主屏角标、锁屏推送；DSH 与小龙虾的助手回复都可触发
+- **通道上下文**：从 PWA 发出的消息只在本轮第一步注入一条「来自手机、请简短回复」的 developer 上下文；桌面消息不注入；文案与开关可在设置页改
+- **PWA 体验**：独立窗口、深浅色、下拉刷新智能体列表、消息「复制」按钮 + iOS 原生选词、键盘不顶走顶栏、进入聊天贴到最新、右滑回列表、壳版本更新提示与「更新」按钮
+- **OpenClaw（小龙虾）适配器（P6）**：网关 WebSocket 客户端，协议 4，固定专用会话，历史/发送/实时回复/停止/未读/推送
+- **DSH 兼容**：`engines.dsh` 为 `>=0.2.1-0 <0.4.0-0`，已在 DSH `0.3.0-rc.2` 上实测
+
+## 尚未包含
+
+- **P7 群聊**（暂缓）：建群、把多个智能体拉进同一对话、默认唤醒全员 + `[PASS]` 弃权 + 结构化「对谁/未决点」+ 轮次预算。等元认知能「主动不回复」后再做
+- **P8 聊天记录**（待规划）：翻更早的历史、关键词搜索/日期跳转、跨智能体统一时间线
+- 小龙虾的**附件发送**与**审批卡**（`exec.approval.*` / `plugin.approval.*`）
+- 语音输入/输出（未实现）
+- 多用户、多租户、多设备已读同步
+
+## 环境要求
+
+| 项 | 要求 |
+|---|---|
+| DSH | `>=0.2.1-0 <0.4.0-0`（0.3.0-rc.2 已验证） |
+| Node.js | `>=20`（插件自身）；DSH 0.3 自身要求 Node 24.9+ |
+| 手机 | iOS 16.4+ 才能用 Web Push，且必须先「添加到主屏幕」 |
+| 公网访问 | 一个接在 Cloudflare 的域名 + `cloudflared` 命名隧道（只在本机用可跳过） |
+| OpenClaw（可选） | 本机网关 `ws://127.0.0.1:18789`，token 在 `~/.openclaw/openclaw.json` |
+
+## 安装
+
+### 方式一：DSH CLI（推荐）
+
+```powershell
+dsh plugin --profile desktop add "D:\path\to\dsh-common-remote"
+dsh plugin --profile desktop list --depth 0
+```
+
+安装后重启 DSH。若列表里没有该 bundle，检查 `%USERPROFILE%\.dsh\profiles\desktop\package.json` 的
+`dsh.profile.bundles` 是否包含 `dsh-common-remote`。
+
+开发时可以不用重装：把 profile 里的依赖改成 `link:D:/path/to/dsh-common-remote`。
+`lib/` 改动需要重启 DSH；`public/` 静态文件按请求实时读盘，改前端不用重启，但手机要更新 Service Worker 缓存（改 `public/version.txt` 和 `SHELL_VERSION`/`CACHE_NAME`，或点 PWA 列表页的「更新」）。
+
+### 方式二：设置页
+
+DSH → **设置 → 插件 → 添加插件**，填插件目录的绝对路径，安装后重启。
+
+### 验证
+
+```powershell
+curl.exe http://127.0.0.1:3210/api/health
+```
+
+返回：
+
+```json
+{"ok":true,"service":"dsh-common-remote","version":"0.6.0","serverTime":...}
+```
+
+DSH 设置里应出现 **手机连接** 面板（二维码、配对码、服务地址、设备列表、推送测试、通道上下文开关）。
+
+## 配置
+
+配置文件：`$DSH_HOME/remote/config.json`（默认 `~/.dsh/remote/config.json`，首次启动自动生成，权限 0600）。
+字段说明：
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `publicHost` | `""` | Cloudflare 隧道域名，例如 `chat.example.com`。只有请求来自 127.0.0.1 且 Host 匹配时才信任 `CF-Connecting-IP`；二维码用它拼 `https://<publicHost>/pair?code=` |
+| `notifyMode` | `summary` | 推送内容：`summary` 带摘要，`none` 不显示正文 |
+| `notifyAssistant` / `notifyApproval` / `notifySchedule` | `true` | 助手回复 / 审批 / 定时任务的推送开关 |
+| `pushAllowedHosts` | FCM / Apple / WNS / Mozilla | 允许订阅的推送服务 host，支持 `*.example.com` 通配；列表外端点返回 `400 PUSH_ENDPOINT_NOT_ALLOWED` |
+| `contextInjection` | `true` | 是否对 PWA 触发的一轮注入通道上下文 |
+| `contextText` | 见示例 | 注入文案（≤ 800 字符） |
+| `phoneApprovalGraceMs` | `4000` | 手机在线且前台时，桌面回答者等待手机的提前量（毫秒，0 关闭） |
+| `agents` | DSH + 小龙虾各一条 | 手机端展示的智能体列表，详见下节 |
+
+示例见 `examples/config.example.json`。
+
+### agents
+
+每项：`{ "id": "dsh", "name": "DSH", "backend": "dsh", "sessionId": "session-<uuid>" }`
+
+- `backend` 目前支持 `dsh` 与 `openclaw`
+- `id`：`[a-z0-9][a-z0-9_-]{0,39}`；`name`：≤60 字符
+- `dsh` 的 `sessionId` 是 DSH 会话 id（`session-...`），必须是你在 DSH 里存在、未归档的那条；**改成你自己的会话**
+- `openclaw` 的 `sessionId` 是 OpenClaw 会话 key，例如 `agent:main:webchat:direct:dsh-common-remote`；不存在时首次发送会自动 `sessions.create`
+- 手机只显示这里列出的智能体；默认值只是开发者的示例会话，换了机器请改
+
+## OpenClaw（小龙虾）接入
+
+- 插件读取 `~/.openclaw/openclaw.json` 的 `gateway.auth.token` 与 `gateway.port`（默认 18789）；可用环境变量 `OPENCLAW_HOME` 指定其它目录
+- 握手：`connect.challenge` 事件 → `connect`（`gateway-client` / `backend` / operator read+write）
+- 方法：`sessions.describe` / `create` / `preview` / `send` / `abort` / `messages.subscribe`
+- **必须先 `messages.subscribe` 再 `send`**，否则助手的 `session.message` 会丢
+- 历史优先直接读会话文件 `agents/<agent>/sessions/<sessionId>.jsonl` 以保留真实时间戳；读不到时回退 `sessions.preview`（无时间）
+- 只展示/发送 `user` 与 `assistant` 角色，`toolResult` 行会被过滤
+- 当前只支持纯文本：发附件给小龙虾时附件会被丢弃；也不接 OpenClaw 的审批事件
+
+## 使用（手机）
+
+1. 设置页「手机连接」显示二维码 / 6 位码；用手机相机扫码，或打开 `https://<publicHost>` 手动输码
+2. 配对成功后回到列表：一张卡一个智能体（如 **DSH**、**小龙虾**）
+3. 进入对话：消息流式出现；生成中可点「停止」
+4. 输入框左边 **＋** 选图片/文件（仅 DSH 侧有效），上传后发送
+5. 消息下方的时间旁有「复制」（整条复制）；iOS 上也可以长按气泡用系统选词/复制
+6. 列表页下拉可刷新；右上角「更新」清理缓存并拉新壳；「通知」里开启 Web Push（需先添加到主屏幕）
+7. 需要审批时消息流里出现卡片：允许一次 / 拒绝 / 本会话允许（`本会话允许` 只存在内存，重启失效；默认 120 秒超时按拒绝处理）
+8. 锁屏/后台时助手回复会推送；打开 App 后自动拉取未读
+
+## 审批同步
+
+- 手机的审批卡与桌面的回答者同时竞争；桌面端先等 `phoneApprovalGraceMs`（手机在前台时）
+- 任何一端决定后，DSH 写入 `approval/decided`；插件在存在 pending 审批时每秒扫描会话事件（末尾 500 条），发现决定就调用 `settleApproval` 并**广播** `message.done`，所有打开该会话的设备更新卡片
+- 手机点了之后桌面卡片是否立即消失取决于 DSH GUI；插件这边会把结果返回给 DSH 并记录 decided
+
+## Cloudflare 隧道
+
+1. 域名接入 Cloudflare（免费套餐），改 NS 到 Cloudflare
+2. 登录并建命名隧道：
+
+```powershell
+cloudflared tunnel login
+cloudflared tunnel create dsh-chat
+cloudflared tunnel route dns dsh-chat chat.example.com
+```
+
+3. `~/.cloudflared/config.yml`：
+
+```yaml
+tunnel: dsh-chat
+credentials-file: C:\Users\<you>\.cloudflared\<tunnel-id>.json
+ingress:
+  - hostname: chat.example.com
+    service: http://127.0.0.1:3210
+  - service: http_status:404
+```
+
+4. 运行 `cloudflared tunnel run dsh-chat`，然后在 DSH 设置页填 `publicHost = chat.example.com`
+5. 长期使用建议做成开机自启（Windows 计划任务 / 服务）。如果计划任务直接跑 `cmd.exe` 会弹黑框，可用 `wscript` 跑一个 `Shell.Run \"...\", 0, False` 的 VBS 隐藏启动
+
+注意：
+
+- Cloudflare 终止 TLS，明文对 Cloudflare 可见（本插件只监听回环，不额外加密）
+- 每次更换域名，PWA 的 Web Push 订阅都会失效，要重新配对和订阅
+- 临时 `*.trycloudflare.com` 隧道地址会变，不适合长期使用
+
+## 数据与文件
+
+运行时数据全部在 `$DSH_HOME/remote/`（默认 `~/.dsh/remote/`）：
+
+| 文件 | 内容 |
+|---|---|
+| `state.json` | 配对状态、已用配对码、设备（只存 token 哈希） |
+| `config.json` | 上表配置 |
+| `vapid.json` | 自动生成的 VAPID 密钥对（勿提交、勿泄露） |
+| `push-subscriptions.json` | 浏览器推送订阅 |
+| `unread.json` | 未读数 |
+| `outbox.jsonl` | 离线发送队列 |
+| `attachments/` | 本地附件（入站/出站） |
+
+插件包的「文件」清单只包含 `lib/`、`public/`、`scripts/`、`examples/`、文档与 `cordis.patch.yml`；运行时状态不在包内。
+
+## 开发与调试
+
+```powershell
+# 语法检查
+Get-ChildItem lib,public,scripts -Recurse -Filter *.js | ForEach-Object { node --check $_.FullName }
+Get-ChildItem scripts -Filter *.mjs | ForEach-Object { node --check $_.FullName }
+
+# 打包检查
+npm pack --dry-run --json
+```
+
+- `lib/` 改动后需要重启 DSH 才生效；`public/` 静态文件按请求实时读盘，但手机要等 Service Worker 缓存更新
+- 更新前端壳时同步改 `public/version.txt`、`public/app.js` 的 `SHELL_VERSION`、`public/sw.js` 的 `CACHE_NAME`
+- 运行数据都在 `$DSH_HOME/remote/`，不会写进包目录
+
+## 协议摘要
+
+- HTTP（`127.0.0.1:3210`）：`/`、`/pair`、`/manifest*.webmanifest`、`/sw.js`、`/app.js`、`/styles.css`、`/version.txt`、图标；`POST /api/pair`；`GET /api/devices`；`POST /api/devices/:id/revoke`；`GET /api/me`、`/api/health`；附件上传/下载 `/api/attachments*`；推送 `/api/push/*`；DSH 设置页同源接口 `/remote/api/status`、`/remote/api/config` 等
+- WebSocket `/ws`（设备 cookie 认证）：上行 `hello`、`visibility`、`threads.list`、`thread.open`、`send`、`cancel`、`approval.decide`、`ping`；下行 `threads`、`thread.updated`（`history:true` 带历史、`messages` 用于增量/审批更新）、`message.delta`、`message.done`、`message.error`、`presence`、`error`
+- 协议版本 5；`threads` 每行带 `agentId`/`agentName`（后端为该智能体时），`title` 显示智能体名；`replying`、`unread` 随行更新
+- DSH 与 OpenClaw 的 thread 共用同一套 WebSocket 协议，由 `BackendRouter` 按 `agents` 配置路由
+
+## 排障
+
+| 现象 | 检查 |
+|---|---|
+| `127.0.0.1:3210` 连不上 | DSH 日志里有没有 `[dsh-common-remote] PWA server listening`；端口被占用会写 `EADDRINUSE` |
+| 设置页没有「手机连接」 | 插件是否装进当前 profile 并重启；`dsh.client.inject` 是否包含 settings/slots |
+| 配对 401 / 429 | 码过期或已用，到设置页刷新；连续失败 5 次同 IP 限流 60 秒 |
+| 配对成功却回到配对页 | 浏览器没保存 `Secure` cookie；用 HTTPS 域名，或本机 `http://127.0.0.1` |
+| 列表里没有 DSH / 小龙虾 | `agents` 配置里的 `sessionId` 是否存在且未归档；小龙虾网关 18789 是否可达 |
+| 发消息一直排队 | 看设置页 DSH 适配器是否可用；`outbox.jsonl` 里的状态；宿主恢复后自动重试 |
+| 审批卡不出现 | 必须先在手机打开该会话；手机端不订阅时插件直接 `next()` 交给桌面 |
+| 手机端审批后桌面卡片还在 | DSH GUI 是否消费 `approval/decided`；插件已广播并写回 DSH |
+| 附件 413 / `ATTACHMENT_NOT_FOUND` | 单文件 >20MB 或总量 >200MB；附件已过期/被清理 |
+| 小龙虾收不到文件 | 目前只支持纯文本，附件会被丢弃 |
+| 手机没有通知 | 必须 HTTPS；iOS 先添加到主屏幕；在 PWA 里点「开启通知」（需用户手势）；推送端点需在白名单 |
+| 推送 404/410 | 浏览器订阅过期，插件自动删除；PWA 点「重新订阅」 |
+| 二维码是 127.0.0.1 | 未配置 `publicHost`；先配好隧道域名 |
+| 隧道打开 502 | `cloudflared` 是否在跑；日志里是否有 QUIC 断连；ingress 是否为 `http://127.0.0.1:3210`；必要时 `--protocol http2` |
+| 弹黑框 | 计划任务不要直接跑 `cmd.exe`，用 `wscript` + VBS 隐藏窗口，或注册为 Windows 服务 |
+| 消息复制不了 | 壳版本需 ≥ v23（气泡可原生选词 + 消息下方「复制」按钮） |
+| 改了 public 但手机没变 | Service Worker 缓存：点「更新」或改版本号让旧壳自动重载 |
+
+## 文件结构
+
+| 路径 | 作用 |
+|---|---|
+| `lib/index.js` | Cordis host 入口，装配状态、配对、HTTP/WS、outbox、thread service、适配器 |
+| `lib/config.js` | `config.json` 读写与校验（含 `agents`、`phoneApprovalGraceMs`） |
+| `lib/store.js` / `lib/pairing.js` | 配对状态、设备、失败限流 |
+| `lib/http-server.js` | `127.0.0.1:3210` 的 HTTP/静态/配对/设备/附件/推送 API |
+| `lib/ws-hub.js` | `/ws` 握手、协议分发、广播、订阅 |
+| `lib/backend-router.js` | 按 `agents` 把会话操作路由到 DSH 或 OpenClaw |
+| `lib/dsh-adapter.js` | DSH 会话查询/历史/发送/取消/resume |
+| `lib/openclaw-adapter.js` | OpenClaw 网关 WS 客户端（P6） |
+| `lib/thread-service.js` | 流式、线程串行、历史、审批桥接与同步、未读、外部消息推送 |
+| `lib/outbox.js` / `lib/attachments.js` / `lib/unread.js` / `lib/push.js` | 离线队列、附件、未读、Web Push |
+| `lib/messages.js` / `lib/settings-api.js` / `lib/util.js` | 消息构造与 ID、设置页同源接口、工具 |
+| `lib/client.js` | 设置页「手机连接」客户端（内联离线二维码编码器） |
+| `public/` | PWA：`index.html`、`styles.css`、`app.js`、`sw.js`、`version.txt`、manifest、图标 |
+| `scripts/` | `make-icons.mjs`（生成 PWA 图标） |
+| `examples/config.example.json` | 配置示例 |
+| `README.md` · `CHANGELOG.md` · `SECURITY.md` · `LICENSE` | 文档 |
+
+## 安全与隐私
+
+- 只监听回环；公网流量只经过 Cloudflare 隧道
+- 设备令牌只在 `state.json` 里保存 SHA-256；API/日志不返回明文令牌
+- 配对码 6 位、一次性、10 分钟过期；失败限流
+- 附件与消息队列都在 `$DSH_HOME/remote/`；仓库里不应出现任何状态文件、VAPID 私钥、隧道凭据（见 `.gitignore` 与 `SECURITY.md`）
+
+## 第三方与许可
+
+- 二维码编码器：内联自 [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)（Kazuhiko Arase，MIT），不联网、不引 CDN
+- 运行时依赖：`busboy`、`web-push`、`ws`
+- 许可证：MIT（见 `LICENSE`）
