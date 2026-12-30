@@ -9,6 +9,15 @@
 
 当前版本 **0.8.0**（新增 Android 适配）。P7 群聊暂缓，P8 聊天记录待规划。
 
+## 截图
+
+<p align="center">
+  <img src="docs/screenshots/pwa-agents.jpg" width="260" alt="手机端智能体列表" />
+  <img src="docs/screenshots/pwa-chat.jpg" width="260" alt="手机端聊天界面" />
+</p>
+
+左：手机端智能体列表（v25 壳）；右：与小龙虾（OpenClaw）对话。
+
 ## 功能
 
 | 功能 | 说明 |
