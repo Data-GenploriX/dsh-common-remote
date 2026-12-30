@@ -1,6 +1,6 @@
 {
   "name": "dsh-common-remote",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Mobile PWA bridge for DeepSeek Harness: per-agent conversations (DSH + OpenClaw), QR pairing, Web Push, approvals, attachments, Cloudflare tunnel",
   "repository": {
     "type": "git",

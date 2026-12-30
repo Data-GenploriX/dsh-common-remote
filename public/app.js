@@ -494,6 +494,7 @@ function showThread(threadId, { history: pushHistory = true } = {}) {
   setHidden(threadView, false);
   if (threadTitle) threadTitle.textContent = thread.agentName || thread.title || "会话";
   if (threadSubtitle) threadSubtitle.textContent = withShellVersion(thread.subtitle || "");
+  applyThreadCapabilities(thread);
   if (threadEmpty) threadEmpty.hidden = true;
   if (threadLoading) threadLoading.hidden = false;
   updateReplyUi();
@@ -513,6 +514,21 @@ function pushThreadHistory(threadId) {
     history.pushState({ view: "thread", threadId }, "", location.href);
   } catch {
     // ignore
+  }
+}
+
+function threadSupports(thread, capability) {
+  if (!thread || !Array.isArray(thread.capabilities)) return true;
+  return thread.capabilities.includes(capability);
+}
+
+function applyThreadCapabilities(thread) {
+  const canAttach = threadSupports(thread, "attachments");
+  if (attachButton) attachButton.hidden = !canAttach;
+  if (fileInput) fileInput.disabled = !canAttach;
+  if (!canAttach && Array.isArray(pendingAttachments) && pendingAttachments.length > 0) {
+    pendingAttachments = [];
+    renderPendingAttachment();
   }
 }
 
@@ -977,7 +993,7 @@ function renderThreadList() {
     const meta = document.createElement("div");
     meta.className = "thread-meta";
 
-    const backendLabel = thread.backend === "openclaw" ? "OpenClaw" : "DSH";
+    const backendLabel = thread.typeName || thread.adapterName || thread.backend || thread.type || "DSH";
     if (backendLabel.toLowerCase() !== title.toLowerCase()) {
       const tag = document.createElement("span");
       tag.className = "tag";
@@ -1039,6 +1055,7 @@ function updateThreadRow(raw) {
   if (currentThreadId === raw.id) {
     if (threadTitle && typeof raw.title === "string") threadTitle.textContent = raw.agentName || raw.title || "会话";
     if (threadSubtitle && typeof raw.subtitle === "string") threadSubtitle.textContent = withShellVersion(raw.subtitle);
+    applyThreadCapabilities(existing);
     if (typeof raw.replying === "boolean") {
       replying = raw.replying;
       updateReplyUi();
@@ -1237,7 +1254,7 @@ function connectSocket() {
       type: "hello",
       protocol: 5,
       visible: document.visibilityState === "visible",
-      client: { name: "dsh-remote-pwa", version: "0.6.0" },
+      client: { name: "dsh-remote-pwa", version: "0.7.0" },
     });
     if (currentThreadId) send({ type: "thread.open", threadId: currentThreadId });
     else send({ type: "threads.list" });
@@ -1517,7 +1534,7 @@ function registerServiceWorker() {
 
 // Keep in sync with public/version.txt. A restored iOS PWA resumes the old page
 // instead of reloading it, so an outdated shell asks for a reload by itself.
-const SHELL_VERSION = "23";
+const SHELL_VERSION = "24";
 
 function withShellVersion(text) {
   return [String(text || "").trim(), `v${SHELL_VERSION}`].filter(Boolean).join(" · ");

@@ -1,5 +1,5 @@
 {
-  "_help": "Copy this file to $DSH_HOME/remote/config.json only when you want to change defaults. publicHost is the Cloudflare tunnel hostname. pushAllowedHosts accepts exact hostnames and leading '*.' wildcards. contextText is injected once into the first step of a PWA-triggered turn. agents lists the agents shown on the phone: one fixed conversation per agent; replace sessionId with your own DSH session id / OpenClaw session key (DSH ids look like session-<uuid>, OpenClaw keys look like agent:main:webchat:direct:<name>). phoneApprovalGraceMs is how long the desktop answerer waits for the phone to answer first (0 disables the head start).",
+  "_help": "Copy this file to $DSH_HOME/remote/config.json only when you want to change defaults. publicHost is the Cloudflare tunnel hostname. pushAllowedHosts accepts exact hostnames and leading '*.' wildcards. contextText is injected once into the first step of a PWA-triggered turn. agents lists the agents shown on the phone (one fixed conversation per agent): each entry is { id, name, type, config }, where type is an installed adapter type (dsh / openclaw) and config fields follow that adapter's configSchema. For dsh, config.sessionId is a DSH session id (session-<uuid>); for openclaw, config.sessionId is a session key (agent:main:webchat:direct:<name>) and the optional url / tokenFile / tokenPath / token fields override the gateway connection. Set disabled: true to hide an agent without deleting it. phoneApprovalGraceMs is how long the desktop answerer waits for the phone to answer first (0 disables the head start).",
   "publicHost": "chat.example.com",
   "notifyMode": "summary",
   "notifyAssistant": true,
@@ -19,14 +19,19 @@
     {
       "id": "dsh",
       "name": "DSH",
-      "backend": "dsh",
-      "sessionId": "session-00000000-0000-4000-8000-000000000000"
+      "type": "dsh",
+      "config": {
+        "sessionId": "session-00000000-0000-4000-8000-000000000000"
+      }
     },
     {
       "id": "openclaw",
       "name": "小龙虾",
-      "backend": "openclaw",
-      "sessionId": "agent:main:webchat:direct:dsh-common-remote"
+      "type": "openclaw",
+      "config": {
+        "sessionId": "agent:main:webchat:direct:dsh-common-remote",
+        "tokenFile": "~/.openclaw/openclaw.json"
+      }
     }
   ],
   "phoneApprovalGraceMs": 4000

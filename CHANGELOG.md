@@ -1,7 +1,38 @@
-﻿# Changelog
+# Changelog
 
 All notable changes to `dsh-common-remote` are documented here. The project follows
 Semantic Versioning while the DSH host API is still pre-1.0.
+
+## 0.7.0 — 2026-12-30
+
+### Added
+
+- **Adapter abstraction**: `lib/adapters/base.js` (`AgentAdapter`) + `registry.js`;
+  DSH and OpenClaw moved to `lib/adapters/dsh.js` / `lib/adapters/openclaw.js`.
+  Each adapter declares `static type`, `meta` (`name`, `description`,
+  `configSchema`, `capabilities`) and `normalizeConfig`. `BackendRouter` builds
+  one adapter instance per configured agent and routes by `config.sessionId`;
+  unknown or disabled agents no longer fall back to DSH.
+- **Settings "智能体" menu** (DSH → 手机连接 → 智能体): list agents with status
+  and capabilities, add / edit / delete / disable, a form generated from the
+  selected adapter's `configSchema`, and a test-connection button. New same-origin
+  endpoints: `/remote/api/adapters`, `/remote/api/agents`,
+  `/remote/api/agents/delete`, `/remote/api/agents/toggle`,
+  `/remote/api/agents/test`.
+- **Per-agent OpenClaw connection config**: optional `url`, `tokenFile`,
+  `tokenPath`, `token` (the token is never returned by the API); without them it
+  still reads `~/.openclaw/openclaw.json`. Multiple OpenClaw instances or remote
+  gateways are now possible.
+- **Thread capabilities**: `threads` / `thread.updated` carry `type`, `typeName`
+  and a `capabilities` array; the PWA hides the attachment button for adapters
+  that do not declare `attachments`.
+- `agents` entries migrate from `backend` + top-level `sessionId` to `type` +
+  `config` on load. An explicit empty array is preserved; invalid rows are
+  skipped on load and rejected when saved from the settings page.
+
+### Changed
+
+- Version 0.7.0; PWA shell cache bumped to v24.
 
 ## 0.6.0 — 2026-12-29
 

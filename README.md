@@ -6,19 +6,20 @@
 - 通过 Cloudflare 命名隧道暴露到你自己的 HTTPS 域名，可添加到主屏幕、锁屏接收 Web Push
 - 插件只监听 `127.0.0.1:3210`，不会绑定 `0.0.0.0`
 
-当前版本 **0.6.0**（P1–P6 完成；P7 群聊暂缓，P8 聊天记录待规划）。
+当前版本 **0.7.0**：在 P1–P6 之上，把后端抽成了**适配器**（DSH / OpenClaw 各一个实现，可在设置页「智能体」里增删改、测试连接，以后加 OpenCode / Codex / Claude Code 只需新增适配器）。P7 群聊暂缓，P8 聊天记录待规划。
 
 ## 功能
 
 - **配对与设备**：设置页「手机连接」展示离线二维码与 6 位配对码（10 分钟、一次性）；设备令牌 32 字节随机，只存 SHA-256，cookie 为 `HttpOnly; Secure; SameSite=Lax`；可随时吊销设备
 - **智能体对话**：`agents` 配置决定手机列表；每项固定映射到一条会话。默认示例为 DSH 的一条会话和 OpenClaw 的一条专用会话
+- **适配器抽象 + 设置页菜单**：DSH 与 OpenClaw 分别继承同一个 `AgentAdapter` 基类；在 DSH「设置 → 手机连接 → 智能体」里选类型、填表单、测试连接即可接入，不用手改 JSON
 - **消息**：文本、流式回复、停止生成、离线 outbox（失败自动重试 3 次）、未读数
 - **审批**：手机与桌面共用 DSH 的 `approval/asked` / `approval/decided`；任一端决定后另一端的卡片会同步（详见下文「审批」）
 - **附件**：手机 ↔ DSH 支持图片/文件（单文件 ≤ 20 MB，总量 ≤ 200 MB / 200 个）；**小龙虾目前只支持纯文本**
 - **Web Push**：VAPID 自动生成、推送端点白名单、主屏角标、锁屏推送；DSH 与小龙虾的助手回复都可触发
 - **通道上下文**：从 PWA 发出的消息只在本轮第一步注入一条「来自手机、请简短回复」的 developer 上下文；桌面消息不注入；文案与开关可在设置页改
 - **PWA 体验**：独立窗口、深浅色、下拉刷新智能体列表、消息「复制」按钮 + iOS 原生选词、键盘不顶走顶栏、进入聊天贴到最新、右滑回列表、壳版本更新提示与「更新」按钮
-- **OpenClaw（小龙虾）适配器（P6）**：网关 WebSocket 客户端，协议 4，固定专用会话，历史/发送/实时回复/停止/未读/推送
+- **OpenClaw（小龙虾）适配器（P6）**：网关 WebSocket 客户端，协议 4，固定专用会话，历史/发送/实时回复/停止/未读/推送；网关地址/令牌/令牌文件可在智能体配置里覆盖
 - **DSH 兼容**：`engines.dsh` 为 `>=0.2.1-0 <0.4.0-0`，已在 DSH `0.3.0-rc.2` 上实测
 
 ## 尚未包含
@@ -26,6 +27,7 @@
 - **P7 群聊**（暂缓）：建群、把多个智能体拉进同一对话、默认唤醒全员 + `[PASS]` 弃权 + 结构化「对谁/未决点」+ 轮次预算。等元认知能「主动不回复」后再做
 - **P8 聊天记录**（待规划）：翻更早的历史、关键词搜索/日期跳转、跨智能体统一时间线
 - 小龙虾的**附件发送**与**审批卡**（`exec.approval.*` / `plugin.approval.*`）
+- OpenCode / Codex / Claude Code 适配器（框架已就绪，具体适配器待写）
 - 语音输入/输出（未实现）
 - 多用户、多租户、多设备已读同步
 
@@ -67,7 +69,7 @@ curl.exe http://127.0.0.1:3210/api/health
 返回：
 
 ```json
-{"ok":true,"service":"dsh-common-remote","version":"0.6.0","serverTime":...}
+{"ok":true,"service":"dsh-common-remote","version":"0.7.0","serverTime":...}
 ```
 
 DSH 设置里应出现 **手机连接** 面板（二维码、配对码、服务地址、设备列表、推送测试、通道上下文开关）。
@@ -92,23 +94,55 @@ DSH 设置里应出现 **手机连接** 面板（二维码、配对码、服务�
 
 ### agents
 
-每项：`{ "id": "dsh", "name": "DSH", "backend": "dsh", "sessionId": "session-<uuid>" }`
+每项：`{ "id": "dsh", "name": "DSH", "type": "dsh", "config": { "sessionId": "session-<uuid>" } }`
 
-- `backend` 目前支持 `dsh` 与 `openclaw`
+- `type` 是适配器类型（目前 `dsh` / `openclaw`）；`config` 的字段由该适配器的 `configSchema` 定义
 - `id`：`[a-z0-9][a-z0-9_-]{0,39}`；`name`：≤60 字符
-- `dsh` 的 `sessionId` 是 DSH 会话 id（`session-...`），必须是你在 DSH 里存在、未归档的那条；**改成你自己的会话**
-- `openclaw` 的 `sessionId` 是 OpenClaw 会话 key，例如 `agent:main:webchat:direct:dsh-common-remote`；不存在时首次发送会自动 `sessions.create`
+- 每个智能体固定一条会话，`config.sessionId` 就是那一条：
+  - `dsh`：DSH 会话 id（`session-...`），必须是你在 DSH 里存在、未归档的那条
+  - `openclaw`：OpenClaw 会话 key，例如 `agent:main:webchat:direct:dsh-common-remote`；不存在时首次发送会自动 `sessions.create`
+- `openclaw` 额外可选字段：`url`（默认 `ws://127.0.0.1:<port>`）、`tokenFile`（默认 `~/.openclaw/openclaw.json`）、`tokenPath`（默认 `gateway.auth.token`）、`token`（直接填，优先于文件；接口不会回显）
+- 可选 `disabled: true` 停用某个智能体（保留配置，不出现在手机列表）
+- 旧的 `backend` + 顶层 `sessionId` 写法会在加载时自动迁移成 `type` + `config`
 - 手机只显示这里列出的智能体；默认值只是开发者的示例会话，换了机器请改
+
+### 在设置页里管理智能体
+
+DSH → **设置 → 手机连接 → 智能体**：
+
+- 列表显示每个智能体的名称、类型、会话 id、可用状态和能力（流式 / 审批 / 附件 / 推送）；可**编辑 / 停用 / 启用 / 删除**
+- **＋ 添加智能体**：选适配器类型（DSH、OpenClaw，以后新增的会自动出现）→ 表单按该类型的 `configSchema` 动态生成 → 可先点「测试连接」→ 保存
+- 保存后手机 PWA 下拉刷新列表即可看到；没有 `attachments` 能力的适配器会自动隐藏手机端的附件按钮
+
+### 适配器抽象（如何新增一个后端）
+
+```
+lib/adapters/
+  base.js       AgentAdapter 基类：统一接口 + configSchema/capabilities 约定
+  registry.js   类型 → 适配器类 的注册表
+  dsh.js        DSH 适配器
+  openclaw.js   OpenClaw 适配器
+```
+
+新增一个适配器（例如 OpenCode / Codex / Claude Code）只需：
+
+1. 在 `lib/adapters/` 新建文件，`class XxxAdapter extends AgentAdapter`，声明 `static type = "opencode"`、`static meta = { name, description, configSchema, capabilities }`、`static normalizeConfig(config)`；
+2. 实现 `available / canSend / listThreads / getThread / getMessages / sendUserMessage / cancel`（可选 `start / stop / testConnection`，外部推送用 `this.onMessage` / `this.onRunState`）；
+3. 在 `lib/adapters/registry.js` 的映射里加一行；
+4. 在 README 补该适配器的 `configSchema` 字段说明。
+
+`BackendRouter`、配置校验、设置页表单、手机列表都不需要改。
 
 ## OpenClaw（小龙虾）接入
 
-- 插件读取 `~/.openclaw/openclaw.json` 的 `gateway.auth.token` 与 `gateway.port`（默认 18789）；可用环境变量 `OPENCLAW_HOME` 指定其它目录
+- 每个 `type: "openclaw"` 的智能体都有自己的连接配置；缺省时读取 `~/.openclaw/openclaw.json` 的 `gateway.auth.token` 与 `gateway.port`（默认 18789），也可用环境变量 `OPENCLAW_HOME` 指定目录
+- 可在智能体表单里填 `url`、`tokenFile`、`tokenPath`、`token`，支持连接多个 OpenClaw 实例或远程网关（`ws://` / `wss://`）
 - 握手：`connect.challenge` 事件 → `connect`（`gateway-client` / `backend` / operator read+write）
 - 方法：`sessions.describe` / `create` / `preview` / `send` / `abort` / `messages.subscribe`
 - **必须先 `messages.subscribe` 再 `send`**，否则助手的 `session.message` 会丢
 - 历史优先直接读会话文件 `agents/<agent>/sessions/<sessionId>.jsonl` 以保留真实时间戳；读不到时回退 `sessions.preview`（无时间）
 - 只展示/发送 `user` 与 `assistant` 角色，`toolResult` 行会被过滤
-- 当前只支持纯文本：发附件给小龙虾时附件会被丢弃；也不接 OpenClaw 的审批事件
+- 当前只支持纯文本（capabilities 里没有 `attachments` / `approvals`）：手机端会自动隐藏附件按钮；也不接 OpenClaw 的审批事件
 
 ## 使用（手机）
 
@@ -193,8 +227,8 @@ npm pack --dry-run --json
 
 - HTTP（`127.0.0.1:3210`）：`/`、`/pair`、`/manifest*.webmanifest`、`/sw.js`、`/app.js`、`/styles.css`、`/version.txt`、图标；`POST /api/pair`；`GET /api/devices`；`POST /api/devices/:id/revoke`；`GET /api/me`、`/api/health`；附件上传/下载 `/api/attachments*`；推送 `/api/push/*`；DSH 设置页同源接口 `/remote/api/status`、`/remote/api/config` 等
 - WebSocket `/ws`（设备 cookie 认证）：上行 `hello`、`visibility`、`threads.list`、`thread.open`、`send`、`cancel`、`approval.decide`、`ping`；下行 `threads`、`thread.updated`（`history:true` 带历史、`messages` 用于增量/审批更新）、`message.delta`、`message.done`、`message.error`、`presence`、`error`
-- 协议版本 5；`threads` 每行带 `agentId`/`agentName`（后端为该智能体时），`title` 显示智能体名；`replying`、`unread` 随行更新
-- DSH 与 OpenClaw 的 thread 共用同一套 WebSocket 协议，由 `BackendRouter` 按 `agents` 配置路由
+- 协议版本 5；`threads` 每行带 `agentId`/`agentName`/`type`/`typeName`/`capabilities`（能力数组，例如 `["text","streaming","approvals","attachments","push"]`），`title` 显示智能体名；`replying`、`unread` 随行更新
+- 所有适配器的 thread 共用同一套 WebSocket 协议，由 `BackendRouter` 按 `agents[].config.sessionId` 路由到对应的适配器实例；未配置的会话返回 `THREAD_NOT_FOUND`
 
 ## 排障
 
@@ -204,7 +238,7 @@ npm pack --dry-run --json
 | 设置页没有「手机连接」 | 插件是否装进当前 profile 并重启；`dsh.client.inject` 是否包含 settings/slots |
 | 配对 401 / 429 | 码过期或已用，到设置页刷新；连续失败 5 次同 IP 限流 60 秒 |
 | 配对成功却回到配对页 | 浏览器没保存 `Secure` cookie；用 HTTPS 域名，或本机 `http://127.0.0.1` |
-| 列表里没有 DSH / 小龙虾 | `agents` 配置里的 `sessionId` 是否存在且未归档；小龙虾网关 18789 是否可达 |
+| 列表里没有 DSH / 小龙虾 | 在「设置 → 手机连接 → 智能体」看状态是否可用；DSH 会话是否存在未归档；小龙虾网关是否可达；是否被停用 |
 | 发消息一直排队 | 看设置页 DSH 适配器是否可用；`outbox.jsonl` 里的状态；宿主恢复后自动重试 |
 | 审批卡不出现 | 必须先在手机打开该会话；手机端不订阅时插件直接 `next()` 交给桌面 |
 | 手机端审批后桌面卡片还在 | DSH GUI 是否消费 `approval/decided`；插件已广播并写回 DSH |
@@ -227,9 +261,10 @@ npm pack --dry-run --json
 | `lib/store.js` / `lib/pairing.js` | 配对状态、设备、失败限流 |
 | `lib/http-server.js` | `127.0.0.1:3210` 的 HTTP/静态/配对/设备/附件/推送 API |
 | `lib/ws-hub.js` | `/ws` 握手、协议分发、广播、订阅 |
-| `lib/backend-router.js` | 按 `agents` 把会话操作路由到 DSH 或 OpenClaw |
-| `lib/dsh-adapter.js` | DSH 会话查询/历史/发送/取消/resume |
-| `lib/openclaw-adapter.js` | OpenClaw 网关 WS 客户端（P6） |
+| `lib/backend-router.js` | 按 `agents` 构建适配器实例并按会话路由；不写死任何后端名字 |
+| `lib/adapters/base.js` / `registry.js` | `AgentAdapter` 基类与类型注册表（元信息、configSchema、capabilities） |
+| `lib/adapters/dsh.js` | DSH 适配器：会话查询/历史/发送/取消/resume |
+| `lib/adapters/openclaw.js` | OpenClaw 适配器：网关 WS 客户端（P6），连接参数来自该智能体的 config |
 | `lib/thread-service.js` | 流式、线程串行、历史、审批桥接与同步、未读、外部消息推送 |
 | `lib/outbox.js` / `lib/attachments.js` / `lib/unread.js` / `lib/push.js` | 离线队列、附件、未读、Web Push |
 | `lib/messages.js` / `lib/settings-api.js` / `lib/util.js` | 消息构造与 ID、设置页同源接口、工具 |
