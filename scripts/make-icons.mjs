@@ -134,6 +134,31 @@ function makeIcon(size, opaque) {
   return encodePng(size, size, buffer);
 }
 
+/**
+ * Android / Web Push notification badge: a white silhouette on a transparent
+ * background. Android tints this as a small monochrome status-bar icon.
+ */
+function makeBadge(size) {
+  const buffer = Buffer.alloc(size * size * 4);
+  const white = [255, 255, 255];
+  const s = size / 96;
+  const bubbleX = 12 * s;
+  const bubbleY = 26 * s;
+  const bubbleW = 72 * s;
+  const bubbleH = 40 * s;
+  const bubbleR = 12 * s;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      const bubble = insideRoundedRect(px, py, bubbleX, bubbleY, bubbleW, bubbleH, bubbleR);
+      const tail = insideTriangle(px, py, 32 * s, 65 * s, 32 * s, 82 * s, 49 * s, 67 * s);
+      if (bubble || tail) blendPixel(buffer, size, x, y, white, 1);
+    }
+  }
+  return encodePng(size, size, buffer);
+}
+
 for (const [name, size, opaque] of [
   ["icon-192.png", 192, false],
   ["icon-512.png", 512, false],
@@ -142,4 +167,10 @@ for (const [name, size, opaque] of [
   const file = path.join(outDir, name);
   fs.writeFileSync(file, makeIcon(size, opaque));
   console.log(`wrote ${path.relative(root, file)} (${size}x${size})`);
+}
+
+for (const [name, size] of [["badge-96.png", 96]]) {
+  const file = path.join(outDir, name);
+  fs.writeFileSync(file, makeBadge(size));
+  console.log(`wrote ${path.relative(root, file)} (${size}x${size}, monochrome badge)`);
 }

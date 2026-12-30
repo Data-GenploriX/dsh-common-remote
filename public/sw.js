@@ -1,7 +1,7 @@
-﻿/* dsh-common-remote P5 service worker: shell cache + Web Push. */
+/* dsh-common-remote P5 service worker: shell cache + Web Push. */
 "use strict";
 
-const CACHE_NAME = "dsh-common-remote-shell-v24";
+const CACHE_NAME = "dsh-common-remote-shell-v25";
 const SHELL = [
   "/",
   "/index.html",
@@ -13,6 +13,7 @@ const SHELL = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
+  "/icons/badge-96.png",
 ];
 
 function urlBase64ToUint8Array(base64String) {
@@ -59,7 +60,7 @@ self.addEventListener("push", (event) => {
       url: threadId ? `/?thread=${encodeURIComponent(threadId)}` : "/",
     },
     icon: payload?.icon || "/icons/icon-192.png",
-    badge: payload?.badgeIcon || "/icons/icon-192.png",
+    badge: payload?.badgeIcon || "/icons/badge-96.png",
     renotify: true,
     timestamp: typeof payload?.timestamp === "number" ? payload.timestamp : Date.now(),
   };

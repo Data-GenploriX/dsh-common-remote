@@ -336,6 +336,10 @@ h2 {
   font-size: 13px;
 }
 
+.install-hint .button {
+  margin-top: 10px;
+}
+
 .section-head {
   display: flex;
   align-items: flex-end;

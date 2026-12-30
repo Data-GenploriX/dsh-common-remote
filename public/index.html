@@ -43,7 +43,7 @@
         <p class="hint">6 位数字。配对成功后电脑会自动换一个新的码。</p>
 
         <label for="device-name">设备名称（可选）</label>
-        <input id="device-name" name="name" type="text" maxlength="32" placeholder="例如：我的 iPhone" autocomplete="off">
+        <input id="device-name" name="name" type="text" maxlength="32" placeholder="例如：我的手机" autocomplete="off">
         <p class="hint">只用于在设置页区分设备，可以留空。</p>
 
         <button id="pair-button" class="button primary" type="submit">连接</button>
@@ -51,7 +51,10 @@
         <p id="pair-error" class="error" role="alert" hidden></p>
       </form>
 
-      <p id="install-hint" class="install-hint" hidden>在 Safari 里点「分享」→「添加到主屏幕」，以后就能像 App 一样打开。</p>
+      <div id="install-hint" class="install-hint" hidden>
+        <span id="install-hint-text">在浏览器菜单里选择「安装应用」或「添加到主屏幕」，以后就能像 App 一样打开。</span>
+        <button id="install-button" class="button primary compact" type="button" hidden>安装到主屏幕</button>
+      </div>
     </section>
 
     <section id="threads-view" class="view hidden" aria-labelledby="threads-title">
@@ -79,7 +82,7 @@
           <button id="notify-resubscribe" class="button ghost" type="button">重新订阅</button>
           <button id="notify-test" class="button ghost" type="button">测试推送</button>
         </div>
-        <p class="hint">必须由你点按按钮订阅。iPhone 需先从 Safari「分享 → 添加到主屏幕」，再在主屏幕 App 内开启；桌面 Chrome 可直接开启。</p>
+        <p class="hint">必须由你点按按钮订阅。iPhone 需先从 Safari「分享 → 添加到主屏幕」，再在主屏幕 App 内开启；Android Chrome 直接点「开启通知」并在系统弹窗允许即可（建议先安装到主屏幕）；桌面 Chrome 可直接开启。</p>
       </div>
 
       <div id="offline-banner" class="banner" hidden>连接已断开，正在重连…</div>
@@ -127,5 +130,4 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
-
 

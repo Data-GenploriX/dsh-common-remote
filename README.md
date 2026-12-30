@@ -1,13 +1,13 @@
 # dsh-common-remote
 
-给 **DeepSeek Harness（DSH）** 用的手机端 PWA 桥：在 iPhone / 手机上以「像聊天 App 一样」和智能体对话。
+给 **DeepSeek Harness（DSH）** 用的手机端 PWA 桥：在 iPhone / Android 手机上以「像聊天 App 一样」和智能体对话。
 
 - 一个智能体一个固定对话：手机列表里是 **DSH**、**小龙虾（OpenClaw）** 这样的智能体卡片，而不是 DSH 的全部会话
 - 每个智能体背后是一个**适配器**（DSH / OpenClaw 已实现，后续 OpenCode / Codex / Claude Code 继承同一个基类即可接入），在 DSH 设置页里直接管理，不用手改 JSON
 - 通过 Cloudflare 命名隧道暴露到你自己的 HTTPS 域名，可添加到主屏幕、锁屏接收 Web Push
 - 插件只监听 `127.0.0.1:3210`，不会绑定 `0.0.0.0`
 
-当前版本 **0.7.0**。P7 群聊暂缓，P8 聊天记录待规划。
+当前版本 **0.8.0**（新增 Android 适配）。P7 群聊暂缓，P8 聊天记录待规划。
 
 ## 功能
 
@@ -20,9 +20,9 @@
 | 消息 | 文本、流式回复、停止生成、离线 outbox（失败自动重试 3 次）、未读数 |
 | 审批 | 手机与桌面共用 DSH 的 `approval/asked` / `approval/decided`；任一端决定后另一端的卡片会同步 |
 | 附件 | 手机 ↔ DSH 支持图片/文件（单文件 ≤ 20 MB，总量 ≤ 200 MB / 200 个）；不支持 `attachments` 能力的适配器（如小龙虾）手机端自动隐藏附件按钮 |
-| Web Push | VAPID 自动生成、推送端点白名单、主屏角标、锁屏推送；DSH 与小龙虾的助手回复都可触发 |
+| Web Push | VAPID 自动生成、推送端点白名单、锁屏推送；DSH 与小龙虾的助手回复都可触发；主屏角标依赖平台 Badging API（iOS 主屏幕支持；Android Chrome 暂不支持） |
 | 通道上下文 | 从 PWA 发出的消息只在本轮第一步注入一条「来自手机、请简短回复」的 developer 上下文；桌面消息不注入；文案与开关可在设置页改 |
-| PWA 体验 | 独立窗口、深浅色、下拉刷新智能体列表、消息「复制」按钮 + iOS 原生选词、键盘不顶走顶栏、进入聊天贴到最新、右滑回列表、壳版本更新提示与「更新」按钮 |
+| PWA 体验 | 独立窗口、深浅色、下拉刷新智能体列表、消息「复制」按钮 + iOS 原生选词、键盘不顶走顶栏、进入聊天贴到最新、右滑回列表、壳版本更新提示与「更新」按钮；安装引导按平台显示（iOS Safari 文案，Android/桌面支持 `beforeinstallprompt` 时出现「安装到主屏幕」按钮），通知 `badge` 使用单色图标 |
 | OpenClaw（小龙虾） | 网关 WebSocket 客户端，协议 4，固定专用会话，历史/发送/实时回复/停止/未读/推送；每个智能体的网关地址/令牌/令牌文件可单独配置 |
 | DSH 兼容 | `engines.dsh` 为 `>=0.2.1-0 <0.4.0-0`，已在 DSH `0.3.0-rc.2` 上实测 |
 
@@ -41,7 +41,7 @@
 |---|---|
 | DSH | `>=0.2.1-0 <0.4.0-0`（0.3.0-rc.2 已验证） |
 | Node.js | `>=20`（插件自身）；DSH 0.3 自身要求 Node 24.9+ |
-| 手机 | iOS 16.4+ 才能用 Web Push，且必须先「添加到主屏幕」 |
+| 手机 | iOS 16.4+ 才能用 Web Push，且必须先「添加到主屏幕」；Android 建议用 Chrome（支持安装为 WebAPK 与 Web Push，建议先安装到主屏幕） |
 | 公网访问 | 一个接在 Cloudflare 的域名 + `cloudflared` 命名隧道（只在本机用可跳过） |
 | OpenClaw（可选） | 本机网关 `ws://127.0.0.1:18789`，token 在 `~/.openclaw/openclaw.json` |
 
@@ -70,7 +70,7 @@ curl.exe http://127.0.0.1:3210/api/health
 返回：
 
 ```json
-{"ok":true,"service":"dsh-common-remote","version":"0.7.0","serverTime":...}
+{"ok":true,"service":"dsh-common-remote","version":"0.8.0","serverTime":...}
 ```
 
 DSH 设置里应出现 **手机连接** 面板（智能体、二维码、配对码、服务地址、设备列表、推送测试、通道上下文开关）。
@@ -145,8 +145,8 @@ ingress:
 
 1. 设置页「手机连接」显示二维码 / 6 位配对码；用手机相机扫码，或打开 `https://<publicHost>` 手动输码
 2. 配对成功后回到列表：一张卡一个智能体（如 **DSH**、**小龙虾**）
-3. 在 Safari 里「分享 → 添加到主屏幕」，以后从主屏图标打开
-4. 在 PWA 里打开「通知」→「开启通知」（iOS 必须先添加到主屏幕，且需用户手势）
+3. 添加到主屏幕：iOS 在 Safari 里「分享 → 添加到主屏幕」；Android Chrome 在右上角菜单（⋮）里选「安装应用」或「添加到主屏幕」。页面出现安装引导时，也可直接点「安装到主屏幕」（Chrome 支持 `beforeinstallprompt` 时显示该按钮）
+4. 在 PWA 里打开「通知」→「开启通知」：iOS 必须先添加到主屏幕且需在主屏 App 内点按；Android Chrome 直接点「开启通知」并在系统弹窗允许即可（建议先安装到主屏幕）
 
 ### 4. 日常使用
 
@@ -163,6 +163,15 @@ ingress:
 - 手机的审批卡与桌面的回答者同时竞争；桌面端先等 `phoneApprovalGraceMs`（手机在前台时）
 - 任何一端决定后，DSH 写入 `approval/decided`；插件在存在 pending 审批时每秒扫描会话事件（末尾 500 条），发现决定就调用 `settleApproval` 并**广播** `message.done`，所有打开该会话的设备更新卡片
 - 手机点了之后桌面卡片是否立即消失取决于 DSH GUI；插件这边会把结果返回给 DSH 并记录 decided
+
+### 6. Android 说明
+
+- 建议使用 **Chrome**（需 HTTPS 域名）；其它浏览器（Samsung Internet、Firefox 等）未专门测试
+- Web Push 走 FCM（`fcm.googleapis.com` 已在白名单里）：需允许 PWA 通知权限，并在系统设置里允许 Chrome / 安装后的 DSH 应用发通知
+- 页面会在 Android Chrome 上显示安装引导；浏览器还没触发安装事件时，按文案去菜单里安装即可
+- 主屏未读角标依赖 `navigator.setAppBadge()`，**Android Chrome 目前不支持**；未读数仍会显示在 PWA 列表和通知里
+- 选择附件走系统文件/图片选择器（可选相机或相册），没有单独的相机按钮
+- 硬件返回键/返回手势通过 `popstate` 回到智能体列表，右滑返回同样可用
 
 ## 配置
 
@@ -309,7 +318,10 @@ npm pack --dry-run --json
 | 手机端审批后桌面卡片还在 | DSH GUI 是否消费 `approval/decided`；插件已广播并写回 DSH |
 | 附件 413 / `ATTACHMENT_NOT_FOUND` | 单文件 >20MB 或总量 >200MB；附件已过期/被清理 |
 | 小龙虾收不到文件 | 当前只支持纯文本，手机端已隐藏附件按钮 |
-| 手机没有通知 | 必须 HTTPS；iOS 先添加到主屏幕；在 PWA 里点「开启通知」（需用户手势）；推送端点需在白名单 |
+| 手机没有通知 | 必须 HTTPS；iOS 先添加到主屏幕；在 PWA 里点「开启通知」（需用户手势）；推送端点需在白名单；Android 还需允许系统通知权限（Chrome / 安装后的 DSH） |
+| Android 没有「安装到主屏幕」按钮 | Chrome 需 HTTPS 且 manifest/SW 正常；`beforeinstallprompt` 只在满足安装条件时触发，否则用 Chrome 菜单「安装应用」或「添加到主屏幕」 |
+| Android 点「开启通知」无反应 | 检查 HTTPS、浏览器通知权限以及系统设置里 Chrome / DSH 的通知开关；建议先安装到主屏幕 |
+| Android 主屏没有未读角标 | Android Chrome 不支持 Badging API；未读数仍在 PWA 列表与通知里 |
 | 推送 404/410 | 浏览器订阅过期，插件自动删除；PWA 点「重新订阅」 |
 | 二维码是 127.0.0.1 | 未配置 `publicHost`；先配好隧道域名 |
 | 隧道打开 502 | `cloudflared` 是否在跑；日志里是否有 QUIC 断连；ingress 是否为 `http://127.0.0.1:3210`；必要时 `--protocol http2` |

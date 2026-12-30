@@ -17,6 +17,8 @@ const hardRefreshButton = document.getElementById("hard-refresh-button");
 const offlineBanner = document.getElementById("offline-banner");
 const toast = document.getElementById("toast");
 const installHint = document.getElementById("install-hint");
+const installHintText = document.getElementById("install-hint-text");
+const installButton = document.getElementById("install-button");
 const backButton = document.getElementById("back-button");
 const threadTitle = document.getElementById("thread-title");
 const threadSubtitle = document.getElementById("thread-subtitle");
@@ -1254,7 +1256,7 @@ function connectSocket() {
       type: "hello",
       protocol: 5,
       visible: document.visibilityState === "visible",
-      client: { name: "dsh-remote-pwa", version: "0.7.0" },
+      client: { name: "dsh-remote-pwa", version: "0.8.0" },
     });
     if (currentThreadId) send({ type: "thread.open", threadId: currentThreadId });
     else send({ type: "threads.list" });
@@ -1534,7 +1536,7 @@ function registerServiceWorker() {
 
 // Keep in sync with public/version.txt. A restored iOS PWA resumes the old page
 // instead of reloading it, so an outdated shell asks for a reload by itself.
-const SHELL_VERSION = "24";
+const SHELL_VERSION = "25";
 
 function withShellVersion(text) {
   return [String(text || "").trim(), `v${SHELL_VERSION}`].filter(Boolean).join(" · ");
@@ -1580,12 +1582,64 @@ async function checkShellVersion() {  paintShellVersion(`v${SHELL_VERSION}`);
   }
 }
 
+const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+const isAndroid = /Android/i.test(navigator.userAgent);
+let deferredInstallPrompt = null;
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  detectInstallHint();
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  detectInstallHint();
+});
+
+if (installButton) {
+  installButton.addEventListener("click", async () => {
+    if (!deferredInstallPrompt) {
+      detectInstallHint();
+      return;
+    }
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    try {
+      promptEvent.prompt();
+      await promptEvent.userChoice.catch(() => {});
+    } catch {
+      // The browser may cancel the prompt; the menu install path still works.
+    }
+    detectInstallHint();
+  });
+}
+
 function detectInstallHint() {
   if (!installHint) return;
-  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
   const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches)
     || navigator.standalone === true;
-  installHint.hidden = !(isIos && !standalone);
+  if (standalone) {
+    installHint.hidden = true;
+    return;
+  }
+  if (isIos) {
+    if (installHintText) installHintText.textContent = "在 Safari 里点「分享」→「添加到主屏幕」，以后就能像 App 一样打开。";
+    if (installButton) installButton.hidden = true;
+    installHint.hidden = false;
+    return;
+  }
+  if (isAndroid || deferredInstallPrompt) {
+    if (installHintText) {
+      installHintText.textContent = deferredInstallPrompt
+        ? "安装到主屏幕后可像 App 一样独立打开并接收通知。"
+        : "在浏览器菜单（Chrome 通常在右上角 ⋮）里选「安装应用」或「添加到主屏幕」，以后就能像 App 一样打开。";
+    }
+    if (installButton) installButton.hidden = !deferredInstallPrompt;
+    installHint.hidden = false;
+    return;
+  }
+  installHint.hidden = true;
 }
 
 function setupPushUi() {
