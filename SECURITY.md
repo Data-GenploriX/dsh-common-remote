@@ -2,12 +2,14 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem. Send a private report to
-the maintainer of the repository where you obtained this plugin, including:
+Please do not open a public issue for a security problem. Report it privately
+through GitHub's private vulnerability reporting:
 
-- affected version (`package.json` or `GET /api/health`);
-- a minimal reproduction;
-- impact and any suggested fix.
+1. Open the repository's **Security** tab and choose **Report a vulnerability**.
+2. Include:
+   - affected version (`package.json` or `GET /api/health`);
+   - a minimal reproduction;
+   - impact and any suggested fix.
 
 You should receive an acknowledgement within a few days. Please allow time for a
 fix before public disclosure.
