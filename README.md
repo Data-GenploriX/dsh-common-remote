@@ -61,9 +61,20 @@
 | 公网访问 | 一个接在 Cloudflare 的域名 + `cloudflared` 命名隧道（只在本机用可跳过） |
 | OpenClaw（可选） | 本机网关 `ws://127.0.0.1:18789`，token 在 `~/.openclaw/openclaw.json` |
 
+> 本插件是 DSH 的 bundle，**必须在 DSH 内运行**（依赖宿主的 Cordis 上下文、设置面板与 DSH 会话服务）；即使只接 OpenClaw，也需要一个可用的 DSH 桌面端。
+
 ## 安装
 
 ### 方式一：DSH CLI（推荐）
+
+从 GitHub Release 安装预打包的压缩包：
+
+```powershell
+dsh plugin --profile desktop add https://github.com/Data-GenploriX/dsh-common-remote/releases/download/v0.8.0/dsh-common-remote-0.8.0.tgz
+dsh plugin --profile desktop list --depth 0
+```
+
+或者从本地源码目录安装（开发用）：
 
 ```powershell
 dsh plugin --profile desktop add "D:\path\to\dsh-common-remote"
