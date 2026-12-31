@@ -7,7 +7,7 @@
 - 通过 Cloudflare 命名隧道暴露到你自己的 HTTPS 域名，可添加到主屏幕、锁屏接收 Web Push
 - 插件只监听 `127.0.0.1:3210`，不会绑定 `0.0.0.0`
 
-当前版本 **0.8.0**（新增 Android 适配）。P7 群聊暂缓，P8 聊天记录待规划。
+当前版本 **0.8.1**（兼容 DSH 0.4.0-rc.2；新增 Android 适配）。P7 群聊暂缓，P8 聊天记录待规划。
 
 ## 截图
 
@@ -33,7 +33,7 @@
 | 通道上下文 | 从 PWA 发出的消息只在本轮第一步注入一条「来自手机、请简短回复」的 developer 上下文；桌面消息不注入；文案与开关可在设置页改 |
 | PWA 体验 | 独立窗口、深浅色、下拉刷新智能体列表、消息「复制」按钮 + iOS 原生选词、键盘不顶走顶栏、进入聊天贴到最新、右滑回列表、壳版本更新提示与「更新」按钮；安装引导按平台显示（iOS Safari 文案，Android/桌面支持 `beforeinstallprompt` 时出现「安装到主屏幕」按钮），通知 `badge` 使用单色图标 |
 | OpenClaw（小龙虾） | 网关 WebSocket 客户端，协议 4，固定专用会话，历史/发送/实时回复/停止/未读/推送；每个智能体的网关地址/令牌/令牌文件可单独配置 |
-| DSH 兼容 | `engines.dsh` 为 `>=0.2.1-0 <0.4.0-0`，已在 DSH `0.3.0-rc.2` 上实测 |
+| DSH 兼容 | `engines.dsh` 为 `>=0.2.1-0 <0.5.0-0`，已在 DSH `0.3.0-rc.2` 上实测 |
 
 尚未包含：
 
@@ -49,14 +49,14 @@
 - **测试状态**：仓库不包含自动化测试/CI（开发期的端到端脚本已移除）；当前验证靠语法检查、`npm pack` 和手动回归
 - **平台验证**：iOS 路径已实测；Android 适配（安装引导、安卓通知小图标、平台通用文案）目前只在无头 Chrome 中验证过渲染，尚未做真机回归
 - **OpenClaw**：适配的是网关协议 4，OpenClaw 升级后协议可能变化；当前只支持纯文本，不支持附件与审批
-- **DSH 宿主 API**：DSH 仍处于 0.x，插件依赖宿主 `sessionQuery` / 审批 / 附件等接口，宿主升级可能破坏兼容（`engines` 已限制 `<0.4.0-0`）
+- **DSH 宿主 API**：DSH 仍处于 0.x，插件依赖宿主 `sessionQuery` / 审批 / 附件等接口，宿主升级可能破坏兼容（`engines` 已限制 `<0.5.0-0`）
 
 ## 环境要求
 
 | 项 | 要求 |
 |---|---|
-| DSH | `>=0.2.1-0 <0.4.0-0`（0.3.0-rc.2 已验证） |
-| Node.js | `>=20`（插件自身）；DSH 0.3 自身要求 Node 24.9+ |
+| DSH | `>=0.2.1-0 <0.5.0-0`（0.3.0-rc.2 已验证） |
+| Node.js | `>=20`（插件自身）；DSH 0.3 自身要求 Node 24.9+，DSH 0.4 要求 Node `^24.22.3 || >=26.13.1` |
 | 手机 | iOS 16.4+ 才能用 Web Push，且必须先「添加到主屏幕」；Android 建议用 Chrome（支持安装为 WebAPK 与 Web Push，建议先安装到主屏幕） |
 | 公网访问 | 一个接在 Cloudflare 的域名 + `cloudflared` 命名隧道（只在本机用可跳过） |
 | OpenClaw（可选） | 本机网关 `ws://127.0.0.1:18789`，token 在 `~/.openclaw/openclaw.json` |
@@ -70,7 +70,7 @@
 从 GitHub Release 安装预打包的压缩包：
 
 ```powershell
-dsh plugin --profile desktop add https://github.com/Data-GenploriX/dsh-common-remote/releases/download/v0.8.0/dsh-common-remote-0.8.0.tgz
+dsh plugin --profile desktop add https://github.com/Data-GenploriX/dsh-common-remote/releases/download/v0.8.1/dsh-common-remote-0.8.1.tgz
 dsh plugin --profile desktop list --depth 0
 ```
 
@@ -97,7 +97,7 @@ curl.exe http://127.0.0.1:3210/api/health
 返回：
 
 ```json
-{"ok":true,"service":"dsh-common-remote","version":"0.8.0","serverTime":...}
+{"ok":true,"service":"dsh-common-remote","version":"0.8.1","serverTime":...}
 ```
 
 DSH 设置里应出现 **手机连接** 面板（智能体、二维码、配对码、服务地址、设备列表、推送测试、通道上下文开关）。

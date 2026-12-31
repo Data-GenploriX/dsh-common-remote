@@ -1,7 +1,7 @@
 /* dsh-common-remote P5 service worker: shell cache + Web Push. */
 "use strict";
 
-const CACHE_NAME = "dsh-common-remote-shell-v25";
+const CACHE_NAME = "dsh-common-remote-shell-v26";
 const SHELL = [
   "/",
   "/index.html",

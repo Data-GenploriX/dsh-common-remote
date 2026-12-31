@@ -1256,7 +1256,7 @@ function connectSocket() {
       type: "hello",
       protocol: 5,
       visible: document.visibilityState === "visible",
-      client: { name: "dsh-remote-pwa", version: "0.8.0" },
+      client: { name: "dsh-remote-pwa", version: "0.8.1" },
     });
     if (currentThreadId) send({ type: "thread.open", threadId: currentThreadId });
     else send({ type: "threads.list" });
@@ -1536,7 +1536,7 @@ function registerServiceWorker() {
 
 // Keep in sync with public/version.txt. A restored iOS PWA resumes the old page
 // instead of reloading it, so an outdated shell asks for a reload by itself.
-const SHELL_VERSION = "25";
+const SHELL_VERSION = "26";
 
 function withShellVersion(text) {
   return [String(text || "").trim(), `v${SHELL_VERSION}`].filter(Boolean).join(" · ");

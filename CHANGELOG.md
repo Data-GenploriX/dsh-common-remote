@@ -3,6 +3,25 @@
 All notable changes to `dsh-common-remote` are documented here. The project follows
 Semantic Versioning while the DSH host API is still pre-1.0.
 
+## 0.8.1 — 2026-12-31
+
+### Fixed
+
+- **DSH 0.4.0-rc.2 compatibility**: widened `engines.dsh` (and the DSH peer range)
+  from `<0.4.0-0` to `<0.5.0-0`, so the plugin is no longer skipped as
+  `incompatible-version` on the 0.4 line.
+- Channel context injection now passes `{ surfaceOp: "append" }` to
+  `session.append("developer/message" | "user/message", …)`, as required by
+  DSH 0.4's session surface validation (without it the injection silently
+  skipped).
+- Approval detail text accepts DSH 0.4's localized `displayReason` record
+  (`{ en, "zh-CN", … }`) as well as the older plain string.
+
+### Changed
+
+- Version 0.8.1; PWA shell cache bumped to v26.
+- README: Node.js requirement note for DSH 0.4 (`^24.22.3 || >=26.13.1`).
+
 ## 0.8.0 — 2026-12-30
 
 ### Added
