@@ -44,6 +44,17 @@ const notifyTest = document.getElementById("notify-test");
 const imageOverlay = document.getElementById("image-overlay");
 const imageOverlayImg = document.getElementById("image-overlay-img");
 const imageOverlayClose = document.getElementById("image-overlay-close");
+const threadError = document.getElementById("thread-error");
+const threadErrorText = document.getElementById("thread-error-text");
+const threadErrorRetry = document.getElementById("thread-error-retry");
+
+const DRAFT_KEY = "dsh-remote-drafts";
+const DRAFT_MAX = 20000;
+const PAIRED_KEY = "dsh-remote-paired";
+const OUTBOX_KEY = "dshCommonRemotePending";
+const OUTBOX_MAX = 50;
+const SEND_TIMEOUT_MS = 12_000;
+const THREAD_OPEN_TIMEOUT_MS = 11_000;
 
 let socket = null;
 let reconnectTimer = null;
@@ -56,7 +67,15 @@ let messages = [];
 let replying = false;
 let historyLoading = false;
 let pendingAttachments = [];
-let uploading = false;
+let activeUploads = 0;
+const uploadsByThread = new Map();
+const outboxTimers = new Map();
+let pendingOutbox = loadOutbox();
+let threadAttachmentsAllowed = true;
+let hardRefreshBusy = false;
+let threadOpenTimer = null;
+let threadOpenThreadId = "";
+let threadOpenError = "";
 let swRegistration = null;
 let pendingOpenThread = "";
 let stickBottom = true;
@@ -64,9 +83,6 @@ let pushBusy = false;
 let unreadMarkerFromEnd = 0;
 let draftTimer = null;
 let drafts = loadDrafts();
-
-const DRAFT_KEY = "dsh-remote-drafts";
-const DRAFT_MAX = 20000;
 
 function loadDrafts() {
   try {
@@ -118,6 +134,23 @@ function dropDraft(threadId) {
   }
 }
 
+function hasPairedFlag() {
+  try {
+    return localStorage.getItem(PAIRED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setPairedFlag(value) {
+  try {
+    if (value) localStorage.setItem(PAIRED_KEY, "1");
+    else localStorage.removeItem(PAIRED_KEY);
+  } catch {
+    // Storage may be blocked (private mode); pairing still works in memory.
+  }
+}
+
 function setHidden(element, hidden) {
   if (!element) return;
   element.classList.toggle("hidden", hidden);
@@ -155,6 +188,22 @@ function makeId() {
   });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function idsMatch(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || left === "" || right === "") return false;
+  if (left === right) return true;
+  return UUID_RE.test(left) && UUID_RE.test(right) && left.toLowerCase() === right.toLowerCase();
+}
+
+function messageIds(message) {
+  if (!message || typeof message !== "object") return [];
+  const out = [];
+  if (typeof message.id === "string" && message.id !== "") out.push(message.id);
+  if (typeof message.clientMsgId === "string" && message.clientMsgId !== "") out.push(message.clientMsgId);
+  return out;
+}
+
 function normalizeBlocks(blocks) {
   if (!Array.isArray(blocks)) return [];
   const out = [];
@@ -189,10 +238,14 @@ function normalizeMessage(raw) {
 
 function findMessage(raw) {
   if (!raw) return undefined;
-  return messages.find((message) => (
-    (raw.clientMsgId && message.clientMsgId === raw.clientMsgId)
-    || (raw.id && message.id === raw.id)
-  ));
+  const wanted = [];
+  if (typeof raw.clientMsgId === "string" && raw.clientMsgId !== "") wanted.push(raw.clientMsgId);
+  if (typeof raw.id === "string" && raw.id !== "") wanted.push(raw.id);
+  if (wanted.length === 0) return undefined;
+  return messages.find((message) => {
+    const existing = messageIds(message);
+    return existing.some((id) => wanted.some((key) => idsMatch(id, key)));
+  });
 }
 
 function upsertMessage(raw, { render = true } = {}) {
@@ -217,15 +270,283 @@ function mergeHistory(history) {
   const incoming = history.map(normalizeMessage).filter(Boolean);
   const known = new Set();
   for (const message of incoming) {
-    known.add(message.id);
-    if (message.clientMsgId) known.add(message.clientMsgId);
+    if (message.id) known.add(message.id.toLowerCase());
+    if (message.clientMsgId) known.add(message.clientMsgId.toLowerCase());
   }
   const localOnly = messages.filter((message) => {
-    if (known.has(message.id) || (message.clientMsgId && known.has(message.clientMsgId))) return false;
+    const existing = messageIds(message);
+    if (existing.some((id) => known.has(id.toLowerCase()))) return false;
     return true;
   });
   messages = [...incoming, ...localOnly];
   messages.sort((a, b) => a.ts - b.ts);
+  // A host snapshot is authoritative: any pending client message that shows up
+  // there (usually via the UUID pass-through host id) is already delivered.
+  for (const message of incoming) {
+    for (const id of messageIds(message)) acknowledgeOutbox(id);
+  }
+}
+
+function textFromOutboxBlocks(blocks) {
+  const parts = [];
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    if (block && block.type === "text" && typeof block.text === "string") parts.push(block.text);
+  }
+  return parts.join("\n");
+}
+
+function normalizeOutboxBlocks(blocks) {
+  if (!Array.isArray(blocks)) return [];
+  const out = [];
+  for (const block of blocks) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text" && typeof block.text === "string" && block.text !== "") {
+      out.push({ type: "text", text: block.text });
+    } else if ((block.type === "image" || block.type === "file")
+      && typeof block.attachmentId === "string" && block.attachmentId !== "") {
+      out.push({ type: block.type, attachmentId: block.attachmentId });
+    }
+  }
+  return out;
+}
+
+function localBlocksForOutboxEntry(entry) {
+  const normalizedLocal = normalizeBlocks(entry.localBlocks);
+  if (normalizedLocal.length > 0) return normalizedLocal;
+  const fallback = [];
+  for (const block of Array.isArray(entry.blocks) ? entry.blocks : []) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text") fallback.push({ type: "text", text: block.text });
+    else if ((block.type === "image" || block.type === "file") && block.attachmentId) {
+      fallback.push({ type: block.type, attachment: { id: block.attachmentId, name: "附件" } });
+    }
+  }
+  return normalizeBlocks(fallback);
+}
+
+function loadOutbox() {
+  try {
+    const raw = localStorage.getItem(OUTBOX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    const out = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      if (typeof item.threadId !== "string" || item.threadId === "") continue;
+      if (typeof item.clientMsgId !== "string" || item.clientMsgId === "") continue;
+      const blocks = normalizeOutboxBlocks(item.blocks);
+      if (blocks.length === 0 && typeof item.text === "string" && item.text !== "") {
+        blocks.push({ type: "text", text: item.text });
+      }
+      if (blocks.length === 0) continue;
+      const entry = {
+        threadId: item.threadId,
+        clientMsgId: item.clientMsgId,
+        text: typeof item.text === "string" ? item.text : textFromOutboxBlocks(blocks),
+        blocks,
+        localBlocks: [],
+        ts: typeof item.ts === "number" && Number.isFinite(item.ts) ? item.ts : now,
+        state: item.state === "failed" ? "failed" : "sending",
+      };
+      entry.localBlocks = localBlocksForOutboxEntry({ ...item, blocks });
+      out.push(entry);
+    }
+    out.sort((a, b) => a.ts - b.ts);
+    return out.slice(-OUTBOX_MAX);
+  } catch {
+    return [];
+  }
+}
+
+function persistOutbox() {
+  try {
+    localStorage.setItem(OUTBOX_KEY, JSON.stringify(pendingOutbox.slice(-OUTBOX_MAX)));
+  } catch {
+    // Storage may be full or blocked; the queue still lives in memory.
+  }
+}
+
+function findOutboxEntry(clientMsgId) {
+  if (typeof clientMsgId !== "string" || clientMsgId === "") return undefined;
+  return pendingOutbox.find((entry) => idsMatch(entry.clientMsgId, clientMsgId));
+}
+
+function clearOutboxTimer(clientMsgId) {
+  for (const [key, timer] of outboxTimers) {
+    if (!idsMatch(key, clientMsgId)) continue;
+    clearTimeout(timer);
+    outboxTimers.delete(key);
+  }
+}
+
+function acknowledgeOutbox(identifier) {
+  if (typeof identifier !== "string" || identifier === "") return false;
+  let removed = false;
+  for (let index = pendingOutbox.length - 1; index >= 0; index -= 1) {
+    const entry = pendingOutbox[index];
+    if (!idsMatch(entry.clientMsgId, identifier)) continue;
+    clearOutboxTimer(entry.clientMsgId);
+    pendingOutbox.splice(index, 1);
+    removed = true;
+  }
+  if (removed) persistOutbox();
+  return removed;
+}
+
+function applyOutboxStateToMessage(clientMsgId, state) {
+  const entry = findOutboxEntry(clientMsgId);
+  if (entry && entry.threadId !== currentThreadId) return;
+  const local = messages.find((message) => (
+    message.role === "user"
+    && typeof message.clientMsgId === "string"
+    && idsMatch(message.clientMsgId, clientMsgId)
+  ));
+  if (!local || local.state === state) return;
+  local.state = state;
+  scheduleRenderMessages();
+}
+
+function markOutboxTimedOut(clientMsgId) {
+  const entry = findOutboxEntry(clientMsgId);
+  if (!entry) return;
+  if (entry.state !== "failed") {
+    entry.state = "failed";
+    persistOutbox();
+  }
+  applyOutboxStateToMessage(entry.clientMsgId, "failed");
+}
+
+function scheduleOutboxTimeout(clientMsgId) {
+  clearOutboxTimer(clientMsgId);
+  const timer = setTimeout(() => {
+    if (outboxTimers.get(clientMsgId) === timer) outboxTimers.delete(clientMsgId);
+    markOutboxTimedOut(clientMsgId);
+  }, SEND_TIMEOUT_MS);
+  outboxTimers.set(clientMsgId, timer);
+}
+
+function armRestoredOutboxTimers() {
+  for (const entry of pendingOutbox) {
+    if (entry.state === "failed") continue;
+    scheduleOutboxTimeout(entry.clientMsgId);
+  }
+}
+
+function pendingMessagesForThread(threadId) {
+  const list = [];
+  for (const entry of pendingOutbox) {
+    if (entry.threadId !== threadId) continue;
+    list.push({
+      id: entry.clientMsgId,
+      clientMsgId: entry.clientMsgId,
+      threadId,
+      role: "user",
+      blocks: localBlocksForOutboxEntry(entry),
+      ts: entry.ts,
+      state: entry.state === "failed" ? "failed" : "sending",
+    });
+  }
+  list.sort((a, b) => a.ts - b.ts);
+  return list;
+}
+
+function outboundBlocksFromLocal(blocks) {
+  const out = [];
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "text" && typeof block.text === "string" && block.text !== "") {
+      out.push({ type: "text", text: block.text });
+    } else if ((block.type === "image" || block.type === "file")
+      && block.attachment && typeof block.attachment.id === "string" && block.attachment.id !== "") {
+      out.push({ type: block.type, attachmentId: block.attachment.id });
+    }
+  }
+  return out;
+}
+
+function flushOutbox(threadId = "") {
+  if (!paired || !socket || socket.readyState !== WebSocket.OPEN) return;
+  if (pendingOutbox.length === 0) return;
+  let changed = false;
+  for (const entry of pendingOutbox) {
+    if (threadId && entry.threadId !== threadId) continue;
+    const sent = send({
+      type: "send",
+      threadId: entry.threadId,
+      clientMsgId: entry.clientMsgId,
+      blocks: entry.blocks,
+    });
+    if (sent) {
+      if (entry.state !== "sending") {
+        entry.state = "sending";
+        changed = true;
+      }
+      scheduleOutboxTimeout(entry.clientMsgId);
+      applyOutboxStateToMessage(entry.clientMsgId, "sending");
+    } else {
+      if (entry.state !== "failed") {
+        entry.state = "failed";
+        changed = true;
+      }
+      clearOutboxTimer(entry.clientMsgId);
+      applyOutboxStateToMessage(entry.clientMsgId, "failed");
+    }
+  }
+  if (changed) persistOutbox();
+}
+
+function retryLocalMessage(message) {
+  if (!message || !currentThreadId || message.role !== "user") return;
+  if (typeof message.clientMsgId !== "string" || message.clientMsgId === "") return;
+  if (message.threadId && message.threadId !== currentThreadId) return;
+  const clientMsgId = message.clientMsgId;
+  let entry = findOutboxEntry(clientMsgId);
+  if (!entry) {
+    if (pendingOutbox.length >= OUTBOX_MAX) {
+      showToast("待确认消息过多，请先恢复连接后再重试");
+      return;
+    }
+    const blocks = outboundBlocksFromLocal(message.blocks);
+    if (blocks.length === 0) {
+      showToast("消息内容为空，无法重试");
+      return;
+    }
+    entry = {
+      threadId: currentThreadId,
+      clientMsgId,
+      text: textFromOutboxBlocks(blocks),
+      blocks,
+      localBlocks: normalizeBlocks(message.blocks),
+      ts: typeof message.ts === "number" ? message.ts : Date.now(),
+      state: "sending",
+    };
+    pendingOutbox.push(entry);
+  }
+  if (entry.threadId !== currentThreadId) return;
+  entry.state = "sending";
+  message.state = "sending";
+  persistOutbox();
+  renderMessagesNow();
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    clearOutboxTimer(clientMsgId);
+    entry.state = "failed";
+    message.state = "failed";
+    persistOutbox();
+    renderMessagesNow();
+    showToast("连接未就绪，稍后重试或重连后会自动重发");
+    return;
+  }
+  scheduleOutboxTimeout(clientMsgId);
+  if (!send({ type: "send", threadId: currentThreadId, clientMsgId, blocks: entry.blocks })) {
+    clearOutboxTimer(clientMsgId);
+    entry.state = "failed";
+    message.state = "failed";
+    persistOutbox();
+    renderMessagesNow();
+    showToast("连接未就绪，稍后重试或重连后会自动重发");
+  }
 }
 
 function urlBase64ToUint8Array(base64String) {
@@ -403,6 +724,9 @@ function setThreadOpen(open) {
 function showPair(message) {
   paired = false;
   currentThreadId = null;
+  historyLoading = false;
+  clearThreadOpenTimer();
+  clearThreadOpenError();
   setThreadOpen(false);
   closeSocket();
   setHidden(pairView, false);
@@ -447,6 +771,9 @@ function showThreads() {
   paired = true;
   currentThreadId = null;
   messages = [];
+  historyLoading = false;
+  clearThreadOpenTimer();
+  clearThreadOpenError();
   setThreadOpen(false);
   setHidden(pairView, true);
   setHidden(threadsView, false);
@@ -463,7 +790,7 @@ function showThreads() {
 function updateReplyUi() {
   if (threadReply) threadReply.hidden = !replying;
   if (stopButton) stopButton.hidden = !replying;
-  if (sendButton) sendButton.disabled = false;
+  if (sendButton) sendButton.disabled = activeUploads > 0;
 }
 
 function clearRenderTimer() {
@@ -471,6 +798,57 @@ function clearRenderTimer() {
     clearTimeout(renderTimer);
     renderTimer = null;
   }
+}
+
+function clearThreadOpenTimer() {
+  if (threadOpenTimer) {
+    clearTimeout(threadOpenTimer);
+    threadOpenTimer = null;
+  }
+  threadOpenThreadId = "";
+}
+
+function clearThreadOpenError() {
+  threadOpenError = "";
+  if (threadErrorText) threadErrorText.textContent = "";
+  setHidden(threadError, true);
+}
+
+function armThreadOpenTimer(threadId) {
+  clearThreadOpenTimer();
+  threadOpenThreadId = threadId;
+  threadOpenTimer = setTimeout(() => {
+    threadOpenTimer = null;
+    if (threadOpenThreadId !== threadId || currentThreadId !== threadId || !historyLoading) return;
+    failThreadOpen(threadId, "加载会话历史超时，请重试");
+  }, THREAD_OPEN_TIMEOUT_MS);
+}
+
+function openThreadNow(threadId) {
+  if (!threadId || threadId !== currentThreadId) return;
+  armThreadOpenTimer(threadId);
+  if (!send({ type: "thread.open", threadId })) connectSocket();
+}
+
+function failThreadOpen(threadId, text) {
+  if (threadId && threadId !== currentThreadId) return;
+  if (!currentThreadId) return;
+  clearThreadOpenTimer();
+  historyLoading = false;
+  threadOpenError = typeof text === "string" && text !== "" ? text : "无法加载会话历史，请重试";
+  if (threadErrorText) threadErrorText.textContent = threadOpenError;
+  setHidden(threadError, false);
+  if (threadLoading) threadLoading.hidden = true;
+  if (threadEmpty) threadEmpty.hidden = true;
+  renderMessagesNow();
+}
+
+function retryThreadOpen() {
+  if (!currentThreadId) return;
+  clearThreadOpenError();
+  historyLoading = true;
+  renderMessagesNow();
+  openThreadNow(currentThreadId);
 }
 
 function showThread(threadId, { history: pushHistory = true } = {}) {
@@ -481,7 +859,7 @@ function showThread(threadId, { history: pushHistory = true } = {}) {
   currentThreadId = threadId;
   unreadMarkerFromEnd = typeof thread.unread === "number" && thread.unread > 0 ? thread.unread : 0;
   thread.unread = 0;
-  messages = [];
+  messages = pendingMessagesForThread(threadId);
   stickBottom = true;
   setThreadOpen(true);
   restoreDraft(threadId);
@@ -491,6 +869,7 @@ function showThread(threadId, { history: pushHistory = true } = {}) {
   renderThreadList();
   recomputeBadge();
   historyLoading = true;
+  clearThreadOpenError();
   setHidden(pairView, true);
   setHidden(threadsView, true);
   setHidden(threadView, false);
@@ -506,7 +885,8 @@ function showThread(threadId, { history: pushHistory = true } = {}) {
     if (messageList) messageList.scrollTop = messageList.scrollHeight;
   });
   if (pushHistory) pushThreadHistory(threadId);
-  if (!send({ type: "thread.open", threadId })) connectSocket();
+  openThreadNow(threadId);
+  if (socket && socket.readyState === WebSocket.OPEN) flushOutbox(threadId);
 }
 
 function pushThreadHistory(threadId) {
@@ -526,12 +906,20 @@ function threadSupports(thread, capability) {
 
 function applyThreadCapabilities(thread) {
   const canAttach = threadSupports(thread, "attachments");
+  threadAttachmentsAllowed = canAttach;
   if (attachButton) attachButton.hidden = !canAttach;
-  if (fileInput) fileInput.disabled = !canAttach;
   if (!canAttach && Array.isArray(pendingAttachments) && pendingAttachments.length > 0) {
     pendingAttachments = [];
     renderPendingAttachment();
   }
+  updateAttachmentControls();
+}
+
+function updateAttachmentControls() {
+  const disabled = activeUploads > 0 || !threadAttachmentsAllowed;
+  if (attachButton) attachButton.disabled = disabled;
+  if (fileInput) fileInput.disabled = disabled;
+  if (sendButton) sendButton.disabled = activeUploads > 0;
 }
 
 function backToThreads() {
@@ -552,6 +940,8 @@ function renderThreadsView() {
   messages = [];
   replying = false;
   historyLoading = false;
+  clearThreadOpenTimer();
+  clearThreadOpenError();
   pendingAttachments = [];
   setThreadOpen(false);
   renderPendingAttachment();
@@ -724,6 +1114,17 @@ function closeImageOverlay() {
   if (imageOverlayImg) imageOverlayImg.removeAttribute("src");
 }
 
+function attachmentDownloadUrl(url) {
+  if (typeof url !== "string" || url === "") return "#";
+  try {
+    const parsed = new URL(url, location.href);
+    parsed.searchParams.set("download", "1");
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return `${url}${url.includes("?") ? "&" : "?"}download=1`;
+  }
+}
+
 function attachmentNode(block) {
   const attachment = block.attachment || {};
   if (block.type === "image" && typeof attachment.url === "string") {
@@ -737,7 +1138,9 @@ function attachmentNode(block) {
   }
   const link = document.createElement("a");
   link.className = "attachment-file";
-  link.href = typeof attachment.url === "string" ? attachment.url : "#";
+  const fileUrl = typeof attachment.url === "string" ? attachment.url : "";
+  link.href = fileUrl === "" ? "#" : attachmentDownloadUrl(fileUrl);
+  if (fileUrl !== "") link.setAttribute("download", attachment.name || "file");
   link.target = "_self";
   link.rel = "noreferrer";
   link.textContent = "";
@@ -884,7 +1287,8 @@ function richTextNode(text) {
   return wrap;
 }
 
-function renderMessagesNow() {  if (!messageList) return;
+function renderMessagesNow() {
+  if (!messageList) return;
   const nearBottom = isNearBottom();
   messageList.replaceChildren();
   const markerIndex = unreadMarkerFromEnd > 0 && messages.length > unreadMarkerFromEnd
@@ -935,12 +1339,24 @@ function renderMessagesNow() {  if (!messageList) return;
         copyButton.addEventListener("click", () => copyMessageText(bubble));
         meta.appendChild(copyButton);
       }
+      if (message.role === "user" && message.state === "failed"
+        && typeof message.clientMsgId === "string" && message.clientMsgId !== "") {
+        if (meta.childNodes.length > 0) meta.appendChild(document.createTextNode(" · "));
+        const retryButton = document.createElement("button");
+        retryButton.type = "button";
+        retryButton.className = "message-retry";
+        retryButton.textContent = "重试";
+        retryButton.addEventListener("click", () => retryLocalMessage(message));
+        meta.appendChild(retryButton);
+      }
       if (meta.childNodes.length > 0) item.appendChild(meta);
     }
     messageList.appendChild(item);
   });
   unreadMarkerFromEnd = 0;
-  if (threadEmpty) threadEmpty.hidden = messages.length !== 0 || historyLoading;
+  if (threadErrorText) threadErrorText.textContent = threadOpenError;
+  if (threadError) setHidden(threadError, threadOpenError === "");
+  if (threadEmpty) threadEmpty.hidden = messages.length !== 0 || historyLoading || threadOpenError !== "";
   if (threadLoading) threadLoading.hidden = !historyLoading;
   messageList.querySelectorAll("img").forEach((img) => {
     if (!img.complete) {
@@ -1123,15 +1539,31 @@ function handleFrame(message) {
         replying = message.thread.replying;
         updateReplyUi();
       }
-      if (Array.isArray(message.messages)) {
+      if (message.history === true) {
         stickBottom = true;
-        mergeHistory(message.messages);
+        clearThreadOpenTimer();
+        clearThreadOpenError();
+        if (Array.isArray(message.messages)) mergeHistory(message.messages);
         historyLoading = false;
         if (threadLoading) threadLoading.hidden = true;
         renderMessagesNow();
         // First paint of a conversation must land on the newest message.
         pinMessageListLater();
         if (message.truncated) showToast("历史较长，已显示最近部分");
+      } else if (Array.isArray(message.messages)) {
+        // A live push (for example an OpenClaw message) may carry only the
+        // newest message. Merge it row by row and keep the rest of the history
+        // plus any local unconfirmed bubbles.
+        for (const raw of message.messages) {
+          if (!raw || typeof raw !== "object") continue;
+          const incoming = raw.threadId ? raw : { ...raw, threadId: id };
+          upsertMessage(incoming, { render: false });
+          const ackId = typeof incoming.clientMsgId === "string" && incoming.clientMsgId !== ""
+            ? incoming.clientMsgId
+            : (incoming.role === "user" && typeof incoming.id === "string" ? incoming.id : "");
+          if (ackId) acknowledgeOutbox(ackId);
+        }
+        scheduleRenderMessages();
       }
     }
     return;
@@ -1145,6 +1577,12 @@ function handleFrame(message) {
 
   if (type === "message.done") {
     if (message.thread?.id) updateThreadRow(message.thread);
+    const ackId = typeof message.clientMsgId === "string" && message.clientMsgId !== ""
+      ? message.clientMsgId
+      : (typeof message.message?.clientMsgId === "string" && message.message.clientMsgId !== ""
+        ? message.message.clientMsgId
+        : (message.message?.role === "user" && typeof message.message.id === "string" ? message.message.id : ""));
+    if (ackId) acknowledgeOutbox(ackId);
     if (message.threadId && message.threadId !== currentThreadId) return;
     if (!message.message) {
       if (message.state === "aborted") {
@@ -1154,7 +1592,12 @@ function handleFrame(message) {
       }
       return;
     }
-    const incoming = { ...message.message, clientMsgId: message.clientMsgId };
+    const incoming = {
+      ...message.message,
+      ...(message.clientMsgId || message.message.clientMsgId
+        ? { clientMsgId: message.clientMsgId || message.message.clientMsgId }
+        : {}),
+    };
     upsertMessage(incoming);
     if (message.message.role === "assistant") {
       replying = false;
@@ -1167,6 +1610,15 @@ function handleFrame(message) {
   }
 
   if (type === "message.error") {
+    const clientMsgId = typeof message.clientMsgId === "string" ? message.clientMsgId : "";
+    if (clientMsgId !== "") acknowledgeOutbox(clientMsgId);
+    const hasMessageTarget = Boolean(message.clientMsgId || message.messageId);
+    const errorThreadId = typeof message.threadId === "string" ? message.threadId : "";
+    const belongsToCurrent = errorThreadId === "" || errorThreadId === currentThreadId;
+    if (!hasMessageTarget && belongsToCurrent && historyLoading && currentThreadId) {
+      failThreadOpen(currentThreadId, message.message || "无法加载会话历史，请重试");
+      return;
+    }
     if (message.threadId && message.threadId !== currentThreadId) {
       if (message.message) showToast(message.message);
       return;
@@ -1225,9 +1677,15 @@ async function checkAuthThenConnect() {
   try {
     const { response } = await api("/api/me");
     if (response.status === 401) {
+      setPairedFlag(false);
       showPair("登录已失效，请重新输入配对码。");
       return;
     }
+    if (!response.ok) {
+      scheduleReconnect();
+      return;
+    }
+    setPairedFlag(true);
     connectSocket();
   } catch {
     scheduleReconnect();
@@ -1256,10 +1714,12 @@ function connectSocket() {
       type: "hello",
       protocol: 5,
       visible: document.visibilityState === "visible",
-      client: { name: "dsh-remote-pwa", version: "0.8.1" },
+      client: { name: "dsh-remote-pwa", version: "1.0.0" },
     });
-    if (currentThreadId) send({ type: "thread.open", threadId: currentThreadId });
-    else send({ type: "threads.list" });
+    // Refresh authoritative unread counts/badges on every (re)connect.
+    send({ type: "threads.list" });
+    flushOutbox();
+    if (currentThreadId) openThreadNow(currentThreadId);
   });
 
   ws.addEventListener("message", (event) => {
@@ -1313,6 +1773,7 @@ async function pair(event) {
     });
 
     if (response.status === 204 || response.status === 200) {
+      setPairedFlag(true);
       if (pairCode) pairCode.value = "";
       if (pairNotice) pairNotice.hidden = true;
       leavePairRoute();
@@ -1344,7 +1805,8 @@ async function pair(event) {
 function renderPendingAttachment() {
   if (!pendingAttachmentBox) return;
   pendingAttachmentBox.replaceChildren();
-  if (pendingAttachments.length === 0 && !uploading) {
+  const uploadsHere = uploadsInThread(currentThreadId);
+  if (pendingAttachments.length === 0 && uploadsHere === 0) {
     pendingAttachmentBox.hidden = true;
     return;
   }
@@ -1379,26 +1841,36 @@ function renderPendingAttachment() {
     chip.appendChild(remove);
     pendingAttachmentBox.appendChild(chip);
   });
-  if (uploading) {
+  if (uploadsHere > 0) {
     const label = document.createElement("span");
     label.className = "pending-name";
-    label.textContent = "正在上传…";
+    label.textContent = uploadsHere > 1 ? `正在上传（${uploadsHere}）…` : "正在上传…";
     pendingAttachmentBox.appendChild(label);
   }
 }
 
-async function uploadAttachment(file) {
-  if (!file) return;
+function uploadsInThread(threadId) {
+  if (!threadId) return 0;
+  return uploadsByThread.get(threadId) || 0;
+}
+
+async function uploadAttachment(file, threadId = currentThreadId) {
+  if (!file || !threadId) return;
   if (file.size > 20 * 1024 * 1024) {
     showToast("单个附件不能超过 20MB");
     return;
   }
-  if (pendingAttachments.length >= 6) {
+  if (threadId === currentThreadId && pendingAttachments.length + uploadsInThread(threadId) >= 6) {
     showToast("一次最多带 6 个附件");
     return;
   }
-  uploading = true;
+  activeUploads += 1;
+  uploadsByThread.set(threadId, uploadsInThread(threadId) + 1);
+  updateAttachmentControls();
+  updateReplyUi();
   renderPendingAttachment();
+  let uploaded = null;
+  let failure = "";
   try {
     const form = new FormData();
     form.append("file", file, file.name || "file");
@@ -1413,27 +1885,47 @@ async function uploadAttachment(file) {
     if (!response.ok || !body?.ok) {
       throw new Error(body?.message || `上传失败（HTTP ${response.status}）`);
     }
-    pendingAttachments.push(body);
+    uploaded = body;
   } catch (error) {
-    showToast(error instanceof Error ? error.message : String(error));
+    failure = error instanceof Error ? error.message : String(error);
   } finally {
-    uploading = false;
+    activeUploads = Math.max(0, activeUploads - 1);
+    const remaining = uploadsInThread(threadId) - 1;
+    if (remaining > 0) uploadsByThread.set(threadId, remaining);
+    else uploadsByThread.delete(threadId);
+    updateAttachmentControls();
+    updateReplyUi();
+    if (failure !== "") {
+      showToast(failure);
+    } else if (uploaded) {
+      if (threadId !== currentThreadId) {
+        showToast("已切换会话，丢弃了上一个会话的附件上传结果");
+      } else if (pendingAttachments.length >= 6) {
+        showToast("一次最多带 6 个附件，已丢弃多出的上传结果");
+      } else {
+        pendingAttachments.push(uploaded);
+      }
+    }
     renderPendingAttachment();
-    if (fileInput) fileInput.value = "";
   }
 }
 
 async function sendMessage(event) {
   event.preventDefault();
   if (!currentThreadId || !messageInput) return;
+  const threadId = currentThreadId;
   const text = messageInput.value.trim();
   if (text === "" && pendingAttachments.length === 0) return;
-  if (uploading) {
+  if (activeUploads > 0) {
     showToast("附件还在上传，请稍等");
     return;
   }
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     showToast("连接未就绪，请稍后重试");
+    return;
+  }
+  if (pendingOutbox.length >= OUTBOX_MAX) {
+    showToast("待确认消息过多，请先恢复连接后再发送");
     return;
   }
 
@@ -1457,27 +1949,43 @@ async function sendMessage(event) {
   }
 
   const clientMsgId = makeId();
+  const now = Date.now();
   const local = {
     id: clientMsgId,
     clientMsgId,
-    threadId: currentThreadId,
+    threadId,
     role: "user",
     blocks: localBlocks,
-    ts: Date.now(),
+    ts: now,
+    state: "sending",
+  };
+  const outboxEntry = {
+    threadId,
+    clientMsgId,
+    text,
+    blocks,
+    localBlocks,
+    ts: now,
     state: "sending",
   };
   messages.push(local);
   renderMessagesNow();
-  dropDraft(currentThreadId);
+  dropDraft(threadId);
   messageInput.value = "";
   pendingAttachments = [];
   renderPendingAttachment();
   resizeComposer();
+  pendingOutbox.push(outboxEntry);
+  persistOutbox();
+  scheduleOutboxTimeout(clientMsgId);
 
-  if (!send({ type: "send", threadId: currentThreadId, clientMsgId, blocks })) {
+  if (!send({ type: "send", threadId, clientMsgId, blocks })) {
+    clearOutboxTimer(clientMsgId);
+    outboxEntry.state = "failed";
     local.state = "failed";
+    persistOutbox();
     renderMessagesNow();
-    showToast("发送失败：连接已断开");
+    showToast("发送失败：连接已断开，重连后会自动重发或点「重试」");
   }
 }
 
@@ -1536,7 +2044,7 @@ function registerServiceWorker() {
 
 // Keep in sync with public/version.txt. A restored iOS PWA resumes the old page
 // instead of reloading it, so an outdated shell asks for a reload by itself.
-const SHELL_VERSION = "26";
+const SHELL_VERSION = "27";
 
 function withShellVersion(text) {
   return [String(text || "").trim(), `v${SHELL_VERSION}`].filter(Boolean).join(" · ");
@@ -1547,21 +2055,84 @@ function paintShellVersion(text) {
   if (badge) badge.textContent = text;
 }
 
-/** Manual escape hatch: drop the shell cache, pull a new worker, reload. Keeps the
- *  push subscription alive (the registration itself is never unregistered). */
+function waitForTimeout(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Ask the active worker to refill the current shell cache. The worker replies
+ *  {type:"shell-rebuilt", ok}; the promise settles on the reply or a timeout. */
+function rebuildShellWithWorker(worker, timeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+    let channel = null;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+      try {
+        if (channel) channel.port1.close();
+      } catch {
+        // ignore
+      }
+      resolve(Boolean(ok));
+    };
+    const onMessage = (event) => {
+      const data = event.data;
+      if (!data || typeof data !== "object" || data.type !== "shell-rebuilt") return;
+      finish(data.ok === true);
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      if (typeof MessageChannel === "function") {
+        channel = new MessageChannel();
+        channel.port1.onmessage = (event) => {
+          const data = event.data;
+          if (data && typeof data === "object" && data.type === "shell-rebuilt") finish(data.ok === true);
+        };
+        worker.postMessage({ type: "rebuild-shell" }, [channel.port2]);
+      } else {
+        worker.postMessage({ type: "rebuild-shell" });
+      }
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/** Manual update: pull a new worker, rebuild the shell cache through the active
+ *  worker, wait briefly for its reply, then reload. Never wipes Cache Storage, so
+ *  a failed/offline rebuild still falls back to the existing offline shell. The
+ *  push subscription is untouched (the registration is never unregistered). */
 async function hardRefresh() {
-  showToast("正在清理缓存并更新…");
+  if (hardRefreshBusy) return;
+  hardRefreshBusy = true;
+  if (hardRefreshButton) hardRefreshButton.disabled = true;
+  showToast("正在更新离线缓存…", 5000);
+  let rebuilt = false;
   try {
     if ("serviceWorker" in navigator) {
-      const registration = await navigator.serviceWorker.getRegistration();
-      if (registration) registration.update().catch(() => {});
+      try {
+        const registration = await navigator.serviceWorker.getRegistration();
+        if (registration) {
+          try {
+            await Promise.race([registration.update().catch(() => {}), waitForTimeout(3500)]);
+          } catch {
+            // Offline or update failed: still try the active worker.
+          }
+          const worker = registration.active || registration.waiting || registration.installing;
+          if (worker) rebuilt = await rebuildShellWithWorker(worker, 4500);
+        }
+      } catch {
+        rebuilt = false;
+      }
     }
-    if (typeof caches !== "undefined") {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((key) => caches.delete(key)));
-    }
-  } catch {
-    // Fall through: reloading is still better than staying on the stale page.
+    if (!rebuilt) showToast("未能在后台重建离线缓存，保留现有缓存并继续更新", 2500);
+  } finally {
+    hardRefreshBusy = false;
+    if (hardRefreshButton) hardRefreshButton.disabled = false;
   }
   location.reload();
 }
@@ -1642,6 +2213,17 @@ function detectInstallHint() {
   installHint.hidden = true;
 }
 
+function refreshThreadListFromPush() {
+  if (!paired) return;
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    // Authoritative unread counts for the list and badge; never open a thread
+    // just because a foreground push arrived (opening clears server unread).
+    send({ type: "threads.list" });
+    return;
+  }
+  if (!reconnectTimer) connectSocket();
+}
+
 function setupPushUi() {
   try {
     const params = new URLSearchParams(location.search);
@@ -1668,11 +2250,7 @@ function setupPushUi() {
       if (!data || typeof data !== "object") return;
       if (data.type === "push") {
         updateBadgeCount(Number(data.badge) || 0);
-        if (data.threadId) {
-          // A notification may be tapped while this page is already open.
-          const thread = threads.find((entry) => entry.id === data.threadId);
-          if (thread) showThread(thread.id);
-        }
+        if (data.threadId) refreshThreadListFromPush();
       } else if (data.type === "open-thread" && data.threadId) {
         openThreadFromPush(data.threadId);
       }
@@ -1718,13 +2296,28 @@ async function init() {
 
   try {
     const { response } = await api("/api/me");
-    if (response.status === 200) {
+    if (response.ok) {
+      setPairedFlag(true);
       showThreads();
       connectSocket();
       return;
     }
+    if (response.status === 401) {
+      setPairedFlag(false);
+      showPair("登录已失效，请重新输入配对码。");
+      return;
+    }
   } catch {
-    // The pair view is the right fallback when the host is not reachable.
+    // Network failure: fall through to the remembered-pairing check below.
+  }
+  if (hasPairedFlag()) {
+    // Offline cold start with a remembered pairing: keep the list view and let
+    // the reconnect loop refresh threads.list once the host answers again.
+    showThreads();
+    setConnection("offline");
+    setHidden(offlineBanner, false);
+    scheduleReconnect();
+    return;
   }
   showPair();
 }
@@ -1798,7 +2391,71 @@ if (refreshButton) {
   view.addEventListener("touchend", finish);
   view.addEventListener("touchcancel", finish);
 })();
+
+// Edge swipe right returns to the agent list. Only a touch that starts near the
+// left edge and is clearly horizontal triggers it, so vertical scrolling, text
+// inputs, links/pre blocks and the image overlay stay untouched.
+(function initSwipeBack() {
+  const view = document.getElementById("thread-view");
+  if (!view) return;
+  let tracking = false;
+  let startX = 0;
+  let startY = 0;
+  const reset = () => {
+    tracking = false;
+    startX = 0;
+    startY = 0;
+  };
+  const interactive = (target) => (
+    target && typeof target.closest === "function"
+    && Boolean(target.closest("input, textarea, select, button, a, pre, [contenteditable='true']"))
+  );
+  view.addEventListener("touchstart", (event) => {
+    if (event.touches.length !== 1) {
+      reset();
+      return;
+    }
+    if (imageOverlay && !imageOverlay.hidden) {
+      reset();
+      return;
+    }
+    if (view.classList.contains("hidden") || !currentThreadId) {
+      reset();
+      return;
+    }
+    const touch = event.touches[0];
+    if (touch.clientX > 28 || interactive(event.target)) {
+      reset();
+      return;
+    }
+    tracking = true;
+    startX = touch.clientX;
+    startY = touch.clientY;
+  }, { passive: true });
+  view.addEventListener("touchmove", (event) => {
+    if (!tracking) return;
+    if (event.touches.length !== 1) {
+      reset();
+      return;
+    }
+    const touch = event.touches[0];
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+    if ((dy > 24 && Math.abs(dy) > Math.abs(dx)) || dx < -20) reset();
+  }, { passive: true });
+  view.addEventListener("touchend", (event) => {
+    if (!tracking) return;
+    const touch = event.changedTouches && event.changedTouches[0];
+    const dx = touch ? touch.clientX - startX : 0;
+    const dy = touch ? touch.clientY - startY : 0;
+    reset();
+    if (dx > 70 && dx > Math.abs(dy) * 1.5) backToThreads();
+  }, { passive: true });
+  view.addEventListener("touchcancel", reset, { passive: true });
+})();
+
 if (backButton) backButton.addEventListener("click", backToThreads);
+if (threadErrorRetry) threadErrorRetry.addEventListener("click", retryThreadOpen);
 if (hardRefreshButton) hardRefreshButton.addEventListener("click", () => {
   hardRefresh().catch(() => location.reload());
 });
@@ -1854,13 +2511,29 @@ function copyMessageText(bubble) {
 setInterval(refreshCountdowns, 1000);
 if (attachButton) attachButton.addEventListener("click", () => fileInput?.click());
 if (fileInput) fileInput.addEventListener("change", () => {
+  const threadId = currentThreadId;
   const files = fileInput.files ? Array.from(fileInput.files) : [];
+  if (!threadId || files.length === 0) {
+    fileInput.value = "";
+    return;
+  }
+  const slots = Math.max(0, 6 - pendingAttachments.length);
+  if (files.length > slots) {
+    showToast(slots > 0 ? `一次最多带 6 个附件，本次只上传前 ${slots} 个` : "一次最多带 6 个附件");
+  }
+  const chosen = slots > 0 ? files.slice(0, slots) : [];
   (async () => {
-    for (const file of files) {
-      await uploadAttachment(file);
+    try {
+      for (const file of chosen) {
+        if (currentThreadId !== threadId) break;
+        await uploadAttachment(file, threadId);
+      }
+    } finally {
+      if (fileInput) fileInput.value = "";
     }
   })().catch(() => {
-    uploading = false;
+    updateAttachmentControls();
+    updateReplyUi();
     renderPendingAttachment();
   });
 });
@@ -1917,6 +2590,8 @@ window.addEventListener("popstate", () => {
     renderThreadsView();
   }
 });
+
+armRestoredOutboxTimers();
 
 init().catch(() => {
   showPair("页面初始化失败，请刷新重试。");

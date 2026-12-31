@@ -1,7 +1,7 @@
 /* dsh-common-remote P5 service worker: shell cache + Web Push. */
 "use strict";
 
-const CACHE_NAME = "dsh-common-remote-shell-v26";
+const CACHE_NAME = "dsh-common-remote-shell-v27";
 const SHELL = [
   "/",
   "/index.html",
@@ -38,6 +38,33 @@ self.addEventListener("activate", (event) => {
     caches.keys()
       .then((keys) => Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
+  );
+});
+
+async function rebuildShell() {
+  const cache = await caches.open(CACHE_NAME);
+  await cache.addAll(SHELL);
+}
+
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || typeof data !== "object" || data.type !== "rebuild-shell") return;
+  const reply = (ok) => {
+    const payload = { type: "shell-rebuilt", ok: Boolean(ok) };
+    for (const port of event.ports || []) {
+      try { port.postMessage(payload); } catch { /* port already closed */ }
+    }
+    try {
+      if (event.source && typeof event.source.postMessage === "function") {
+        event.source.postMessage(payload);
+      }
+    } catch {
+      // The requesting page may already be gone.
+    }
+  };
+  event.waitUntil(
+    rebuildShell()
+      .then(() => reply(true), () => reply(false)),
   );
 });
 
@@ -128,8 +155,13 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("/", copy)).catch(() => {});
+          // Only a successful HTML document may replace the shell entry.
+          // Tunnel error pages / JSON / 5xx responses must not poison it.
+          const type = (response.headers.get("content-type") || "").toLowerCase();
+          if (response.ok && type.includes("text/html")) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put("/", copy)).catch(() => {});
+          }
           return response;
         })
         .catch(async () => (await caches.match("/")) || (await caches.match("/index.html")) || Response.error()),

@@ -106,6 +106,10 @@
       <button id="scroll-bottom" class="scroll-bottom" type="button" aria-label="回到底部" hidden>↓</button>
       <p id="thread-empty" class="empty" hidden>还没有消息，发一句试试。</p>
       <div id="thread-loading" class="banner" hidden>正在同步历史…</div>
+      <div id="thread-error" class="thread-error" role="alert" hidden>
+        <p id="thread-error-text" class="thread-error-text"></p>
+        <button id="thread-error-retry" class="button ghost compact" type="button">重试</button>
+      </div>
 
       <div id="pending-attachment" class="pending-attachment" hidden></div>
 
@@ -130,4 +134,3 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
-

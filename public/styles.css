@@ -1159,6 +1159,18 @@ h2 {
   cursor: pointer;
 }
 
+.message-retry {
+  margin: 0;
+  padding: 4px 4px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
 /* Code and inline markup inside bubbles */
 .message-text {
   white-space: pre-wrap;
@@ -1229,6 +1241,34 @@ h2 {
 
 #thread-loading {
   margin: 0 0 8px;
+}
+
+.thread-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 auto;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.thread-error-text {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.thread-error .button {
+  flex: 0 0 auto;
+  color: var(--fg);
 }
 
 @media (prefers-reduced-motion: reduce) {
